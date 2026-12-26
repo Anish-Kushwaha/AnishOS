@@ -70,8 +70,15 @@ class ProtocolTest {
         val replay = IpcSigner.verifyAndExtract(frame, secret, nowMs = 1_001_000L, seenNonces = seen)
         assertTrue(replay.isFailure)
 
-        val tampered = frame.copyOf().also { it[it.lastIndex - 3] = (it[it.lastIndex - 3] + 1).toByte() }
-        val badSig = IpcSigner.verifyAndExtract(tampered, secret, nowMs = 1_001_000L)
+        val tamperedBody = String(frame, Charsets.UTF_8).replace("b=", "b=A").toByteArray(Charsets.UTF_8)
+        assertTrue(IpcSigner.verifyAndExtract(tamperedBody, secret, nowMs = 1_001_000L).isFailure)
+
+        val tamperedSig = String(frame, Charsets.UTF_8).let { raw ->
+            val sigStart = raw.indexOf("sig=") + 4
+            val flipped = if (raw[sigStart] == 'A') 'B' else 'A'
+            raw.substring(0, sigStart) + flipped + raw.substring(sigStart + 1)
+        }.toByteArray(Charsets.UTF_8)
+        val badSig = IpcSigner.verifyAndExtract(tamperedSig, secret, nowMs = 1_001_000L)
         assertTrue(badSig.isFailure)
 
         val wrongKey = IpcSigner.verifyAndExtract(frame, IpcSigner.generateSecretBase64(), nowMs = 1_001_000L)
