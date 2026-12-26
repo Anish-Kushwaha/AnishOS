@@ -1,100 +1,41 @@
-# AnishOS
+# AnishOS v1.0 (`AEGIS`)
 
-**AnishOS** is a native Android + Wear OS companion ecosystem by Anish Enterprises, initially targeting the Samsung Galaxy Watch4.
+**AnishOS** is a dual-device, Android-Linux-backed **Guest Operating System** engineered for **Anish Kushwaha** (Founder & CEO, **ANISH ENTERPRISES**).
 
-> Current state: **0.2.0 integration foundation**. This is an active development build, not yet a production release.
+- **Watch Guest OS (`wear/`)** — Standalone-capable Wear OS APK for Samsung Galaxy Watch & Pixel Watch featuring a circular orbital HUD, rotary bezel/crown support, animated bootloader, PID scheduler, `AnishFS`, `AnishShell` (`root@anish:~$`), PIN vault lock, dynamic `.aapp` apps, and offline SecOps tooling.
+- **Mother Phone Master Control Plane (`phone/`)** — Master Android APK that controls every Watch Guest OS subsystem over **HMAC-SHA256 signed Wear OS Data Layer IPC**, deploys OTA `.aapp` script packages, runs `watchctl` remote commands, provides a defensive cybersecurity workbench, and keeps Supabase Auth + Keystore AES-GCM secret storage strictly on the phone.
 
-## Repository layout
+> Motto: *Secure • Automate • Innovate* · *"I don't follow the universe — I reprogram it."*
 
-- `app/`, `lib/` — Next.js web control centre.
-- `phone/` — native Android phone companion.
-- `wear/` — native Wear OS watch application.
-- `supabase/migrations/` — PostgreSQL schema migrations.
-- `.github/workflows/` — web CI and Android build pipelines.
+## Architecture
 
-## Current implemented functionality
+| Module | Role |
+|---|---|
+| `core-protocol/` | Zero-dependency IPC wire codec, typed `RemoteCommand` / `CommandAck` / `WatchTelemetry` / `AppPackageManifest`, capabilities, runlevels, themes, and **HMAC-SHA256 `IpcSigner`** with nonce replay protection. |
+| `core-kernel/` | Microkernel (`AnishKernel`), ordered `anishd` boot stages, 6 protected system daemons (`PID 1..6`), cooperative process table, capability enforcement, Linux-style virtual filesystem (`AnishFS` with live `/proc`, `/sys`, `/dev` mounts), tamper-evident SHA-256 hash-chained `AuditChain` (`/logs/audit.chain`), and POSIX-inspired `AnishShell` (`|`, `>`, `>>`, `;`, `$VAR`, scripts). |
+| `core-secops/` | Authorized defensive & cybersecurity researcher suite: offline hashing (`SHA-256`/`512`/`SHA-1`/`MD5`), Base64/Hex/URL codecs, JWT risk analyzer, Shannon entropy estimator, RFC 6238 TOTP generator, IPv4/CIDR calculator, DNS lookup, single-target TCP reachability check, HTTP security header auditor (A+ to F), TLS/X.509 cert inspector, and offline OWASP / Linux / IR / HTTP playbooks. |
+| `wear/` | Round-screen Watch OS APK (`1.0.0`, `minSdk 30`, `targetSdk 35`) with `AndroidWatchHal`, `WatchSecureVault` (Keystore AES-GCM), `HudRingView`, custom launcher icons, and full OS shell. |
+| `phone/` | Mother Phone Control Plane APK (`1.0.0`, `minSdk 26`, `targetSdk 35`) with `AndroidPhoneHal`, `PhoneOsController`, live Watch Digital Twin, `.aapp` package deployer, `AnishFS` push, `watchctl` dual-target shell, SecOps workbench, IPC monitor, and Supabase Auth. |
+| `app/`, `lib/`, `supabase/` | Next.js web control center & RLS-protected PostgreSQL backend. |
 
-### Wear OS application
+## Build & Test
 
-- AMOLED-black / neon-blue AnishOS interface.
-- Focus timer with start, pause and reset.
-- Bluetooth status display and system settings shortcut.
-- Wear OS Data Layer message client for companion discovery and pairing requests.
-- Listener service to receive phone-side link acceptance.
-- Health, AI and system configuration screens with truthful feature availability.
-
-### Android phone companion
-
-- Native Android companion app.
-- Wear OS Data Layer listener.
-- Receives watch link requests.
-- User-confirmed app-link handshake, local link state and revocation.
-- Supabase email/password sign-in and account creation.
-- Session tokens encrypted with Android Keystore AES-GCM.
-- After a user accepts a watch request, the phone creates a pending device record through the user's Supabase JWT and owner-scoped RLS.
-- AMOLED / neon-blue interface.
-
-### Web control centre
-
-- Supabase email/password account creation and sign-in.
-- Authenticated account dashboard.
-- User-owned watch records.
-- Responsive dark interface.
-
-### Backend
-
-- Dedicated Supabase project: `nueripsuvrfhylenqumi`.
-- `profiles` and `paired_devices` tables.
-- Row Level Security enabled with owner-scoped policies.
-- Browser clients use the Supabase publishable key only.
-
-## Android device-link protocol
-
-The phone and watch applications share the same Android application ID and use Google Play services Wear OS Data Layer messages. The phone must have the companion installed and the user must explicitly accept a request.
-
-The phone companion authenticates the account with Supabase and stores the session encrypted using Android Keystore. After the user accepts a watch request, the phone creates a user-owned `pending` device record through PostgREST; RLS prevents a client from promoting its own record to `paired`. The local Data Layer link is still not a cryptographic device credential and is not yet bound to a revocable cloud device identity. Notification relay and health metrics are not yet implemented.
-
-## Build locally
-
-### Web control centre
-
-Requirements: Node.js 22 and npm.
-
-1. `npm install`
-2. Copy `.env.example` to `.env.local`.
-3. Configure `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
-4. Run `npm run dev`.
-
-### Android phone and watch apps
-
-Requirements: JDK 17, Android SDK Platform 35, Build Tools 35.0.0 and Gradle 8.11.1.
+Requirements: JDK 17+, Android SDK Platform 35, Build Tools 35.0.0, Gradle 8.11.1.
 
 ```bash
-gradle :phone:assembleDebug :wear:assembleDebug
+# Run core OS unit tests
+gradle --no-daemon :core-protocol:test :core-kernel:test :core-secops:test
+
+# Build Watch Guest OS and Mother Phone APKs
+gradle --no-daemon :wear:assembleDebug :phone:assembleDebug
 ```
 
 Outputs:
-
-- `phone/build/outputs/apk/debug/phone-debug.apk`
 - `wear/build/outputs/apk/debug/wear-debug.apk`
+- `phone/build/outputs/apk/debug/phone-debug.apk`
 
-GitHub Actions builds both packages and uploads separate artifacts for each run.
+## Security & Platform Boundaries
 
-## Production readiness status
-
-The project is not yet production-ready. Remaining release blockers include:
-
-1. Complete device identity provisioning: bind the local Data Layer link to a short-lived, single-use pairing challenge and revocable device credentials; add server-verified status transitions and heartbeat.
-2. Add durable local storage, offline queueing, retry/backoff, and conflict-safe cloud synchronization.
-3. Implement opt-in notification relay with explicit Android notification-listener consent and privacy controls.
-4. Integrate Health Services with granular permission, background limits, consent, retention and deletion controls.
-5. Implement AI through a server-side provider integration with user-configured provider/limits; never ship provider secrets in APKs.
-6. Add automated unit, instrumentation, integration, and device tests.
-7. Configure crash reporting, monitoring, backups, operational alerts and incident response.
-8. Create a protected release-signing process, versioned signed bundles/APKs, staged rollout and rollback.
-9. Test on physical Galaxy Watch4 hardware and supported Android phone/One UI versions.
-10. Enable Supabase leaked-password protection and review production Auth, rate-limit and email-confirmation settings. This project currently reports leaked-password protection as disabled.
-
-No health metrics or notifications are collected or relayed by the current build. AI is not connected. The current local link state is a development handshake only.
-
-AnishOS is an application ecosystem. It does not replace or modify Samsung's underlying operating system or launcher.
+- **APK-hosted Guest OS:** On stock Galaxy Watch / Pixel Watch hardware, Android/Linux acts as the host hypervisor; AnishOS reads real host kernel data (`/proc/version`, `/proc/uptime`, `/proc/meminfo`, `Build`, `ActivityManager`, `BatteryManager`, `StatFs`, `NetworkInterface`) without requiring root or bootloader unlocking.
+- **No secrets on the wrist:** Supabase sessions and future AI/API keys stay on the Mother Phone / server inside Android Keystore. Watch RPCs require both matching `linked_node` and a valid **HMAC-SHA256 signature** within the clock-skew and nonce-replay window.
+- **Authorized defensive tooling:** `core-secops` performs offline crypto/analysis and explicit single-target diagnostics only (no automated sweeps or exploit payloads).

@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "AnishOS"
-include(":wear", ":phone")
+include(":core-protocol", ":core-kernel", ":core-secops", ":wear", ":phone")

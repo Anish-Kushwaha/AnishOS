@@ -9,8 +9,8 @@ android {
         applicationId = "com.anishexperiments.anishos"
         minSdk = 30
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 10
+        versionName = "1.0.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -19,5 +19,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    implementation(project(":core-protocol"))
+    implementation(project(":core-kernel"))
+    implementation(project(":core-secops"))
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
 }

@@ -9,8 +9,8 @@ android {
         applicationId = "com.anishexperiments.anishos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 10
+        versionName = "1.0.0"
         buildConfigField("String", "SUPABASE_URL", "\"https://nueripsuvrfhylenqumi.supabase.co\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_u0cOgR-3RY00zTnLrzuhEQ_ocVurxcV\"")
     }
@@ -22,5 +22,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    implementation(project(":core-protocol"))
+    implementation(project(":core-kernel"))
+    implementation(project(":core-secops"))
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
 }

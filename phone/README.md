@@ -1,7 +1,12 @@
-# AnishOS Phone Companion
+# AnishOS Mother Phone Master Control Plane
 
-Native Android companion app for the AnishOS Wear OS application.
+Native Android APK acting as the master controller and hypervisor companion for the **AnishOS Wear OS Guest OS**.
 
-The initial device-link handshake uses the Google Play services Wear OS Data Layer. Both apps must be installed on a compatible Android phone and Wear OS watch, and the user must explicitly accept the link request on the phone.
-
-This first integration milestone establishes local app-to-app messaging only. It does not yet authenticate a Supabase account, relay notifications, upload health data, or provide end-to-end cryptographic identity beyond the platform's app-scoped Data Layer channel. Those are separate production milestones.
+## Capabilities
+- Exchanges a fresh 256-bit **HMAC-SHA256** pairing secret on watch link acceptance (stored encrypted via Android Keystore AES-GCM).
+- Live Watch Digital Twin (battery, RAM, PIDs, runlevel, host Linux kernel, IP, disk, tamper-evident audit head hash).
+- Signed remote RPC controls: Ping, Lock/Unlock, FocusRoom control, AOD toggle, RunLevels, Live Theme Engine, Alert Overlays, Process Killer, Reboot, and Panic Lockdown.
+- Dynamic `.aapp` package repository (`NetDiag`, `Noesis`, `EntOps`, `AuditMon`, plus custom script app builder).
+- Dual-target `watchctl` shell (`PHONE` local or `WATCH` remote over signed IPC).
+- Authorized defensive **SecOps Workbench** (HTTP headers, TLS certs, DNS, single TCP check, SHA-256/MD5/SHA-1/SHA-512, CIDR, JWT analyzer, password entropy, audit chain verification, OWASP/Linux playbooks).
+- Supabase email/password account auth with encrypted Keystore session storage.

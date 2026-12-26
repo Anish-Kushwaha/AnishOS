@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
     paths:
+      - "core-protocol/**"
+      - "core-kernel/**"
+      - "core-secops/**"
       - "wear/**"
       - "phone/**"
       - "*.gradle.kts"
@@ -13,10 +16,14 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "core-protocol/**"
+      - "core-kernel/**"
+      - "core-secops/**"
       - "wear/**"
       - "phone/**"
       - "*.gradle.kts"
       - "settings.gradle.kts"
+      - "gradle.properties"
       - ".github/workflows/android.yml"
   workflow_dispatch:
 
@@ -29,7 +36,7 @@ concurrency:
 
 jobs:
   build-android:
-    name: Build phone and watch applications
+    name: Test OS core and build phone and watch APKs
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -56,6 +63,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "8.11.1"
+
+      - name: Run core OS unit tests
+        run: gradle --no-daemon :core-protocol:test :core-kernel:test :core-secops:test
 
       - name: Assemble phone and watch debug packages
         run: gradle --no-daemon :phone:assembleDebug :wear:assembleDebug
