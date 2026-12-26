@@ -36,7 +36,7 @@ class ProtocolTest {
             locked = false,
             aod = false,
             activeView = "shell",
-            theme = OsTheme.MATRIX_GREEN,
+            theme = OsTheme.TTY_GREEN,
             osVersion = AnishProtocol.OS_VERSION,
             hostAndroidApi = 35,
             hostKernelRelease = "5.15.148-android14",

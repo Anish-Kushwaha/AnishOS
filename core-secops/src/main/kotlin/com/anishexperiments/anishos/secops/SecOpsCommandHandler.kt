@@ -68,6 +68,14 @@ class SecOpsCommandHandler(private val kernel: AnishKernel) {
                     if (rest.isEmpty()) "usage: sec headers <url>"
                     else NetDiagnostics.auditHttpHeaders(rest[0])
                 }
+                "probe" -> {
+                    if (rest.isEmpty()) "usage: sec probe <authorized-host> [common|22,80,443|80-90]"
+                    else NetProbeEngine.probeHost(rest[0], rest.getOrNull(1) ?: "common")
+                }
+                "audit" -> {
+                    if (rest.isEmpty()) "usage: sec audit <authorized-url-or-host>"
+                    else VulnAuditEngine.auditRemote(rest[0])
+                }
                 "tls" -> {
                     val host = rest.getOrNull(0) ?: return "usage: sec tls <host> [port]"
                     val port = rest.getOrNull(1)?.toIntOrNull() ?: 443
@@ -83,6 +91,8 @@ class SecOpsCommandHandler(private val kernel: AnishKernel) {
 
     private fun help(): String = buildString {
         appendLine("AnishOS SecOps Toolkit (Authorized / Defensive):")
+        appendLine("  sec probe <host> [common|22,80,443|80-90]  (max 64 ports)")
+        appendLine("  sec audit <url|host>  (headers, redirect, cookies, TLS)")
         appendLine("  sec hash <sha256|sha512|sha1|md5> <text>")
         appendLine("  sec b64|hex|url <enc|dec> <text>")
         appendLine("  sec jwt <token>  |  sec pw <text>  |  sec totp <base32>")

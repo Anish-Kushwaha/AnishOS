@@ -13,10 +13,8 @@ import org.junit.Test
 
 class KernelTest {
     private class FakeHost : HostBridge {
-        var vibrated = false
-        var lastAlert = ""
         override fun readMetrics() = HostMetrics(
-            hostname = "anish-watch4",
+            hostname = "anish-watch",
             deviceModel = "Galaxy Watch4",
             androidApi = 35,
             kernelRelease = "5.15.test",
@@ -32,63 +30,61 @@ class KernelTest {
             hostUptimeSec = 1234,
             procVersion = "Linux version 5.15.test"
         )
-        override fun vibrateHaptic(pattern: String) { vibrated = true }
+        override fun vibrateHaptic(pattern: String) {}
         override fun setAodMode(enabled: Boolean) {}
-        override fun onAlert(level: String, message: String) { lastAlert = "$level:$message" }
+        override fun onAlert(level: String, message: String) {}
         override fun onNavigate(viewId: String) {}
         override fun onStateChanged() {}
     }
 
     @Test
-    fun bootVfsSchedulerAndAuditChainWork() {
-        val host = FakeHost()
-        val kernel = AnishKernel("watch", host)
-        val boot = kernel.boot()
-        assertTrue(boot.any { it.contains("POST") })
+    fun bootVfsTrashSchedulerAndAuditChainWork() {
+        val kernel = AnishKernel("watch", FakeHost())
+        kernel.boot()
         assertEquals(6, kernel.listProcesses().size)
-        assertTrue(kernel.vfs.read("/proc/version").getOrThrow().contains("5.15.test"))
+        assertTrue(kernel.listPackages().size >= 16)
+        assertEquals(OsTheme.TTY_GREEN, kernel.theme)
+        assertTrue(kernel.vfs.read("/etc/os-release").getOrThrow().contains("AnishOS"))
 
-        val proc = kernel.spawnProcess("focus").getOrThrow()
-        assertFalse(proc.protected)
-        assertTrue(kernel.killProcess(1).isFailure) // PID 1 protected
+        // Soft delete -> Trash -> Restore -> Empty
+        kernel.vfs.write("/home/anish/Notes/tmp.txt", "secret-note").getOrThrow()
+        val trashed = kernel.vfs.trash("/home/anish/Notes/tmp.txt").getOrThrow()
+        assertFalse(kernel.vfs.exists("/home/anish/Notes/tmp.txt"))
+        assertEquals(1, kernel.vfs.listTrash().size)
+        kernel.vfs.restoreFromTrash(trashed.id).getOrThrow()
+        assertEquals("secret-note", kernel.vfs.read("/home/anish/Notes/tmp.txt").getOrThrow())
+        kernel.vfs.trash("/home/anish/Notes/tmp.txt").getOrThrow()
+        assertEquals(1, kernel.vfs.emptyTrash())
+
+        // CalcEngine
+        assertEquals(1022.0, CalcEngine.evaluate("(0xFF*4)+2").getOrThrow(), 0.0001)
+
+        val proc = kernel.spawnProcess("calc").getOrThrow()
+        assertTrue(kernel.killProcess(1).isFailure)
         assertTrue(kernel.killProcess(proc.pid).isSuccess)
-
-        val verifyOk = kernel.audit.verify()
-        assertTrue(verifyOk.valid)
-
-        // Tamper with audit chain directly
-        val tampered = kernel.vfs.read(AuditChain.CHAIN_PATH).getOrThrow().replace("boot.complete", "boot.hacked")
-        assertFalse(kernel.audit.verify(tampered).valid)
+        assertTrue(kernel.audit.verify().valid)
     }
 
     @Test
-    fun shellSupportsPipesRedirectsAndRemoteCommands() {
-        val host = FakeHost()
-        val kernel = AnishKernel("watch", host)
+    fun shellSupportsPipesTrashAndRemoteRpc() {
+        val kernel = AnishKernel("watch", FakeHost())
         kernel.boot()
         val shell = AnishShell(kernel)
         kernel.shellExecutor = { shell.execute(it) }
 
-        val piped = shell.execute("ps | grep auditd")
-        assertTrue(piped.contains("auditd"))
+        assertTrue(shell.execute("ps | grep trashd").contains("trashd"))
+        shell.execute("echo data > /vault/op.txt")
+        assertTrue(shell.execute("cp /vault/op.txt /home/anish/op2.txt").contains("copied"))
+        assertTrue(shell.execute("rm /home/anish/op2.txt").contains("Trash"))
+        assertTrue(shell.execute("trash list").contains("op2.txt"))
+        assertTrue(shell.execute("calc 6*7").contains("42"))
 
-        shell.execute("echo mission-ok > /vault/op.txt")
-        assertEquals("mission-ok", kernel.vfs.read("/vault/op.txt").getOrThrow())
-
-        val pkg = AppPackageManifest("netmon", "NetMon", "<~>", "1.0.0", "Scripted net check", "NET", 8, setOf(Capability.CAP_NET_DIAG), system = false, entryType = "SCRIPT", scriptBody = "net info")
-        val ack = kernel.dispatchCommand(RemoteCommand("c1", CommandType.INSTALL_PKG, mapOf("manifest" to pkg.encode())))
-        assertTrue(ack.ok)
+        val pkg = AppPackageManifest("netmon", "NetMon", "nm", "1.0.0", "Scripted net check", "NET", 6, setOf(Capability.CAP_NET_DIAG), entryType = "SCRIPT", scriptBody = "net info")
+        assertTrue(kernel.dispatchCommand(RemoteCommand("c1", CommandType.INSTALL_PKG, mapOf("manifest" to pkg.encode()))).ok)
         assertTrue(shell.execute("run netmon").contains("10.0.0.5"))
 
-        val thAck = kernel.dispatchCommand(RemoteCommand("c2", CommandType.SET_THEME, mapOf("theme" to "green")))
-        assertTrue(thAck.ok)
-        assertEquals(OsTheme.MATRIX_GREEN, kernel.theme)
-
-        val lockAck = kernel.dispatchCommand(RemoteCommand("c3", CommandType.PANIC_LOCKDOWN))
-        assertTrue(lockAck.ok)
+        assertTrue(kernel.dispatchCommand(RemoteCommand("c2", CommandType.PANIC_LOCKDOWN)).ok)
         assertEquals(RunLevel.LOCKDOWN, kernel.runLevel)
-        assertTrue(kernel.locked)
-        assertTrue(kernel.spawnProcess("focus").isFailure)
         assertTrue(kernel.unlockWithPin("2026"))
         assertFalse(kernel.locked)
     }

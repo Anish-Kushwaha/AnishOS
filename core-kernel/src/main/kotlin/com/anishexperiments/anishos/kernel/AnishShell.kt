@@ -194,8 +194,40 @@ class AnishShell(
                 kernel.vfs.mkdir(target, cwd).fold({ "mkdir $it" }, { "mkdir: ${it.message}" })
             }
             "rm" -> {
-                val target = args.firstOrNull() ?: return "usage: rm <path>"
-                kernel.vfs.rm(target, cwd).fold({ "removed $it" }, { "rm: ${it.message}" })
+                if (args.firstOrNull() == "-f") {
+                    val target = args.getOrNull(1) ?: return "usage: rm -f <path>"
+                    kernel.vfs.rm(target, cwd).fold({ "deleted $it" }, { "rm: ${it.message}" })
+                } else {
+                    val target = args.firstOrNull() ?: return "usage: rm <path> (moves to Trash; use rm -f to permanently delete)"
+                    kernel.vfs.trash(target, cwd).fold({ "moved ${it.originalPath} -> Trash (${it.id})" }, { "rm: ${it.message}" })
+                }
+            }
+            "cp" -> {
+                val src = args.getOrNull(0) ?: return "usage: cp <src> <dst>"
+                val dst = args.getOrNull(1) ?: return "usage: cp <src> <dst>"
+                kernel.vfs.copy(src, dst, cwd).fold({ "copied -> $it" }, { "cp: ${it.message}" })
+            }
+            "mv" -> {
+                val src = args.getOrNull(0) ?: return "usage: mv <src> <dst>"
+                val dst = args.getOrNull(1) ?: return "usage: mv <src> <dst>"
+                kernel.vfs.move(src, dst, cwd).fold({ "moved -> $it" }, { "mv: ${it.message}" })
+            }
+            "trash" -> when (args.firstOrNull()) {
+                "restore" -> {
+                    val id = args.getOrNull(1) ?: return "usage: trash restore <id|name>"
+                    kernel.vfs.restoreFromTrash(id).fold({ "restored -> $it" }, { "trash: ${it.message}" })
+                }
+                "empty" -> "emptied ${kernel.vfs.emptyTrash()} item(s) from Trash"
+                else -> {
+                    val items = kernel.vfs.listTrash()
+                    if (items.isEmpty()) "Trash is empty."
+                    else items.joinToString("\n") { "${it.id}  <-  ${it.originalPath} (${it.sizeBytes}B)" }
+                }
+            }
+            "calc" -> {
+                val expr = args.joinToString("")
+                if (expr.isBlank()) "usage: calc <expr> (e.g. calc (0xFF*4)+2)"
+                else CalcEngine.evaluate(expr).fold({ CalcEngine.formatProgrammer(it) }, { "calc: ${it.message}" })
             }
             "stat" -> {
                 val target = args.firstOrNull() ?: return "usage: stat <path>"

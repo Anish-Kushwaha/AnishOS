@@ -9,8 +9,8 @@ android {
         applicationId = "com.anishexperiments.anishos"
         minSdk = 30
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.0.0"
+        versionCode = 20
+        versionName = "2.0.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

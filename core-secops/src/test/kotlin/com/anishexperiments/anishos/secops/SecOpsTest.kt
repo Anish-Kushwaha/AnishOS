@@ -37,4 +37,26 @@ class SecOpsTest {
         assertTrue(res.contains("254 usable"))
         assertTrue(SecurityReference.lookup("owasp").contains("Broken Access Control"))
     }
+
+    @Test
+    fun netProbePortParserEnforcesCapAndLocalAuditWorks() {
+        assertEquals(listOf(22, 80, 443), NetProbeEngine.parsePorts("443,22,80").getOrThrow())
+        assertEquals(listOf(80, 81, 82), NetProbeEngine.parsePorts("80-82").getOrThrow())
+        assertTrue(NetProbeEngine.parsePorts("1-100").isFailure)
+
+        val local = VulnAuditEngine.auditLocalHost(
+            LocalPostureInput(
+                androidApi = 35,
+                securityPatch = "2026-12-01",
+                debuggable = true,
+                deviceLocked = false,
+                hmacArmed = true,
+                auditValid = true,
+                auditEntries = 12,
+                localIp = "192.168.1.5"
+            )
+        )
+        assertTrue(local.contains("INTACT"))
+        assertTrue(local.contains("debuggable"))
+    }
 }

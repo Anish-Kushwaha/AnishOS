@@ -14,7 +14,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Hardware telemetry snapshot provided by the underlying Android Linux host HAL. */
 data class HostMetrics(
     val hostname: String,
     val deviceModel: String,
@@ -35,10 +34,6 @@ data class HostMetrics(
     val procCpuInfo: String = ""
 )
 
-/**
- * Hardware Abstraction Layer contract implemented by AndroidWatchHal (wear)
- * and AndroidPhoneHal (phone), plus FakeHostBridge in JVM tests.
- */
 interface HostBridge {
     fun readMetrics(): HostMetrics
     fun vibrateHaptic(pattern: String)
@@ -63,9 +58,9 @@ data class ProcessEntry(
 }
 
 /**
- * AnishKernel — the APK-hosted Guest OS microkernel coordinating boot stages,
- * systemd-like daemons, PID scheduler, AnishFS, capability enforcement, dynamic
- * .aapp package manager, audit chain, and Mother Phone remote RPC execution.
+ * AnishKernel v2 — Linux-structured microkernel hosting 16 standalone native OS apps
+ * (Terminal, SysMon, Files, Trash, Gallery, Browser, Editor, Notes, Calc, Clock,
+ * NetProbe, VulnAudit, CryptoLab, AuditLog, Packages, Settings) over AnishFS & HAL.
  */
 class AnishKernel(
     private val role: String,
@@ -81,7 +76,7 @@ class AnishKernel(
 
     @Volatile var runLevel: RunLevel = RunLevel.BOOT
         private set
-    @Volatile var theme: OsTheme = OsTheme.CYBER_CYAN
+    @Volatile var theme: OsTheme = OsTheme.TTY_GREEN
         private set
     @Volatile var locked: Boolean = false
         private set
@@ -109,29 +104,28 @@ class AnishKernel(
         bootedAtMs = System.currentTimeMillis()
         runLevel = RunLevel.BOOT
 
-        logBoot("[0.00] POST · ${AnishProtocol.OS_NAME} ${AnishProtocol.OS_VERSION} (${AnishProtocol.OS_CODENAME})")
+        logBoot("[0.00] POST  ${AnishProtocol.OS_NAME} ${AnishProtocol.OS_VERSION} (${AnishProtocol.OS_CODENAME})")
         val metrics = host.readMetrics()
-        logBoot("[0.04] HAL  · Host ${metrics.deviceModel} · API ${metrics.androidApi} · ${metrics.cpuAbi} x${metrics.cpuCores}")
-        logBoot("[0.08] KERN · ${metrics.kernelRelease}")
+        logBoot("[0.03] HAL   ${metrics.deviceModel} API-${metrics.androidApi} ${metrics.cpuAbi} x${metrics.cpuCores}")
+        logBoot("[0.06] LINUX ${metrics.kernelRelease}")
 
         mountBaseVfs(metrics)
         if (!persistedVfsSnapshot.isNullOrBlank()) {
             vfs.importPersistableSnapshot(persistedVfsSnapshot)
             audit.reloadFromVfs()
             loadPersistedPackages()
-            logBoot("[0.14] VFS  · Restored persisted AnishFS snapshot")
+            logBoot("[0.11] VFS   mounted AnishFS (restored snapshot)")
         } else {
-            logBoot("[0.14] VFS  · Mounted fresh AnishFS tree")
+            logBoot("[0.11] VFS   mounted AnishFS + Trash")
         }
 
-        // Start protected core daemons (PID 1..6)
         spawnDaemon(1, "anishd", "init", 12, Capability.entries.toSet())
-        spawnDaemon(2, "wear-hald", "hal", 16, setOf(Capability.CAP_HAL_HAPTIC, Capability.CAP_HAL_SENSORS))
-        spawnDaemon(3, "mother-ipcd", "ipc", 14, setOf(Capability.CAP_PHONE_RPC, Capability.CAP_ALERT_PUSH))
+        spawnDaemon(2, "hald", "hal", 16, setOf(Capability.CAP_HAL_HAPTIC, Capability.CAP_HAL_SENSORS))
+        spawnDaemon(3, "ipcd", "ipc", 14, setOf(Capability.CAP_PHONE_RPC, Capability.CAP_ALERT_PUSH))
         spawnDaemon(4, "auditd", "audit", 8, setOf(Capability.CAP_SEC_AUDIT, Capability.CAP_VFS_WRITE))
-        spawnDaemon(5, "anish-wm", "wm", 20, setOf(Capability.CAP_VFS_READ, Capability.CAP_ALERT_PUSH))
+        spawnDaemon(5, "trashd", "trash", 6, setOf(Capability.CAP_VFS_READ, Capability.CAP_VFS_WRITE))
         spawnDaemon(6, "secd", "sec", 10, setOf(Capability.CAP_CRYPTO, Capability.CAP_SEC_AUDIT, Capability.CAP_NET_DIAG))
-        logBoot("[0.21] INIT · Started 6 protected system daemons")
+        logBoot("[0.18] INIT  6 core daemons active")
 
         env["OS"] = "${AnishProtocol.OS_NAME}/${AnishProtocol.OS_VERSION}"
         env["USER"] = "anish"
@@ -144,59 +138,64 @@ class AnishKernel(
 
         runLevel = RunLevel.NORMAL
         audit.record("anishd", "boot.complete", "role=$role api=${metrics.androidApi} kern=${metrics.kernelRelease}")
-        logBoot("[0.28] SEC  · AuditChain head ${audit.head().take(8)} · Policy STRICT")
-        logBoot("[0.34] OK   · Owner: ${AnishProtocol.OWNER_NAME} · Ready")
+        logBoot("[0.24] SEC   audit=${audit.head().take(8)} mode=STRICT")
+        logBoot("[0.28] READY ${AnishProtocol.OWNER_NAME} · tty1")
         host.onStateChanged()
         return bootLogs.toList()
     }
 
-    private fun logBoot(line: String) {
-        bootLogs.add(line)
-    }
+    private fun logBoot(line: String) { bootLogs.add(line) }
 
     private fun mountBaseVfs(initial: HostMetrics) {
         vfs.seed(
             "/boot/manifest",
             "os=${AnishProtocol.OS_NAME}\nversion=${AnishProtocol.OS_VERSION}\ncodename=${AnishProtocol.OS_CODENAME}\nrole=$role\nhost_api=${initial.androidApi}\nverified=true",
-            mode = "0444",
-            readOnly = true
+            mode = "0444", readOnly = true
         )
         vfs.seed(
             "/etc/identity",
             "OWNER=${AnishProtocol.OWNER_NAME}\nROLE=Founder & CEO, ${AnishProtocol.ORG_NAME}\nMOTTO=${AnishProtocol.MOTTO}\nQUOTE=${AnishProtocol.SIGNATURE_QUOTE}\nWEB=https://anishkushwaha.co.in",
-            mode = "0444",
-            readOnly = true
+            mode = "0444", readOnly = true
+        )
+        vfs.seed("/etc/hostname", initial.hostname, mode = "0644")
+        vfs.seed(
+            "/etc/fstab",
+            "anishfs   /           memfs+aes   rw,nodev  0 0\nproc      /proc       linux-hal   ro        0 0\nsysfs     /sys        linux-hal   ro        0 0\ndevtmpfs  /dev        linux-hal   ro        0 0\ntrashfs   /home/anish/.local/share/Trash rw 0 0",
+            mode = "0444", readOnly = true
         )
         vfs.seed(
-            "/etc/hostname",
-            initial.hostname,
-            mode = "0644"
-        )
-        vfs.seed(
-            "/etc/kernel.conf",
-            "os_mode=guest_apk_os\nipc_signing=HMAC-SHA256\naudit_chain=SHA-256\nauto_lock=true\nsecrets_on_watch=false",
-            mode = "0644"
+            "/etc/os-release",
+            "NAME=\"AnishOS\"\nPRETTY_NAME=\"AnishOS ${AnishProtocol.OS_VERSION} (${AnishProtocol.OS_CODENAME})\"\nID=anishos\nHOME_URL=\"https://anishkushwaha.co.in\"",
+            mode = "0444", readOnly = true
         )
         vfs.seed(
             "/home/anish/welcome.txt",
-            "Welcome to AnishOS, Anish.\nUse 'help' in AnishShell or 'sec help' for cybersecurity tools.\nType 'audit verify' to validate tamper-evident OS logs.",
-            mode = "0644",
-            owner = "anish"
+            "AnishOS Linux-styled Guest OS\nTry: ls /, ps, free, df, cat /etc/os-release, trash list, calc 255*4, sec help",
+            mode = "0644", owner = "anish"
         )
         vfs.seed(
-            "/home/anish/healthcheck.sh",
-            "uname -a\nfree\ndf\naudit verify\nnet info",
-            mode = "0755",
-            owner = "anish"
+            "/home/anish/Notes/checklist.md",
+            "# AnishOS Research Notes\n- Verify HTTP headers & TLS posture\n- Check AuditChain integrity weekly\n- Keep keys strictly in Keystore",
+            mode = "0644", owner = "anish"
         )
         vfs.seed(
-            "/vault/security_notes.txt",
-            "Rule 1: Keep Supabase & AI keys off the watch.\nRule 2: Only authorized targets for network checks.\nRule 3: Verify HMAC & AuditChain regularly.",
-            mode = "0600",
-            owner = "anish"
+            "/home/anish/Scripts/sysinfo.sh",
+            "uname -a\nuptime\nfree\ndf\naudit verify",
+            mode = "0755", owner = "anish"
+        )
+        vfs.seed(
+            "/home/anish/.bookmarks",
+            "Anish Enterprises|https://anishkushwaha.co.in\nAnish Portfolio|https://anish-kushwaha.online\nGitHub|https://github.com/Anish-Kushwaha\nOWASP|https://owasp.org",
+            mode = "0644", owner = "anish"
+        )
+        vfs.seed("/home/anish/.history", "", mode = "0644", owner = "anish")
+        vfs.seed(
+            "/vault/security_policy.txt",
+            "Rule 1: Keys stay in Android Keystore, never on the wrist.\nRule 2: NetProbe & VulnAudit target authorized hosts only.\nRule 3: Verify HMAC-SHA256 & AuditChain regularly.",
+            mode = "0600", owner = "anish"
         )
 
-        // Live virtual /proc, /sys, /dev mounts wired directly to Android Linux host HAL
+        // Live Linux /proc, /sys, /dev virtual mounts wired to real host HAL
         vfs.mountVirtual("/proc/version") { host.readMetrics().procVersion }
         vfs.mountVirtual("/proc/uptime") {
             val m = host.readMetrics()
@@ -204,14 +203,11 @@ class AnishKernel(
         }
         vfs.mountVirtual("/proc/meminfo") {
             val m = host.readMetrics()
-            val guestUsed = totalRamUsedMb()
-            m.procMemInfo.ifBlank {
-                "HostMemTotal: ${m.ramTotalMb} MB\nHostMemUsed: ${m.ramUsedMb} MB\nGuestRamUsed: $guestUsed MB"
-            }
+            m.procMemInfo.ifBlank { "HostMemTotal: ${m.ramTotalMb} MB\nHostMemUsed: ${m.ramUsedMb} MB\nGuestRamUsed: ${totalRamUsedMb()} MB" }
         }
         vfs.mountVirtual("/proc/cpuinfo") {
             val m = host.readMetrics()
-            m.procCpuInfo.ifBlank { "Architecture: ${m.cpuAbi}\nCores: ${m.cpuCores}\nModel: ${m.deviceModel}" }
+            m.procCpuInfo.ifBlank { "Arch: ${m.cpuAbi}\nCores: ${m.cpuCores}\nModel: ${m.deviceModel}" }
         }
         vfs.mountVirtual("/proc/ps") {
             listProcesses().joinToString("\n") { "${it.pid}\t${it.state}\t${it.ramMb}M\t${it.name}" }
@@ -235,14 +231,22 @@ class AnishKernel(
 
     private fun initDefaultPackages() {
         listOf(
-            AppPackageManifest("shell", "Shell", ">_", "1.0.0", "POSIX-style root@anish shell", "CORE", 10, setOf(Capability.CAP_VFS_READ, Capability.CAP_VFS_WRITE, Capability.CAP_PROC_ADMIN, Capability.CAP_SEC_AUDIT), system = true),
-            AppPackageManifest("files", "AnishFS", "[]", "1.0.0", "Virtual filesystem browser", "CORE", 9, setOf(Capability.CAP_VFS_READ, Capability.CAP_VFS_WRITE), system = true),
-            AppPackageManifest("proc", "PID Mgr", "##", "1.0.0", "Scheduler & daemon manager", "CORE", 8, setOf(Capability.CAP_PROC_ADMIN), system = true),
-            AppPackageManifest("secops", "SecOps", "<>", "1.0.0", "Crypto, CIDR, TOTP & audit suite", "SECURITY", 14, setOf(Capability.CAP_SEC_AUDIT, Capability.CAP_CRYPTO, Capability.CAP_NET_DIAG), system = true),
-            AppPackageManifest("focus", "Focus", "()", "1.0.0", "FocusRoom deep-work daemon", "PRODUCTIVITY", 12, setOf(Capability.CAP_HAL_HAPTIC), system = false),
-            AppPackageManifest("sys", "SysCfg", "::", "1.0.0", "Runlevels, themes, AOD & vault", "CORE", 8, setOf(Capability.CAP_HAL_HAPTIC, Capability.CAP_SEC_AUDIT), system = true),
-            AppPackageManifest("health", "BioHAL", "~~", "1.0.0", "Opt-in Health Services status", "BIO", 10, setOf(Capability.CAP_HAL_SENSORS), system = false),
-            AppPackageManifest("jarvis", "JARVIS", "**", "0.9.0", "Phone-bridged AI command shell", "AI", 14, setOf(Capability.CAP_PHONE_RPC), system = false)
+            AppPackageManifest("terminal", "Terminal", ">_", "2.0.0", "POSIX shell & script runner", "SYSTEM", 10, setOf(Capability.CAP_VFS_READ, Capability.CAP_VFS_WRITE, Capability.CAP_PROC_ADMIN, Capability.CAP_SEC_AUDIT), system = true),
+            AppPackageManifest("sysmon", "SysMon", "##", "2.0.0", "htop CPU/RAM/disk/PID monitor", "SYSTEM", 9, setOf(Capability.CAP_PROC_ADMIN), system = true),
+            AppPackageManifest("files", "Files", "[]", "2.0.0", "File manager + CRUD + search", "SYSTEM", 10, setOf(Capability.CAP_VFS_READ, Capability.CAP_VFS_WRITE), system = true),
+            AppPackageManifest("trash", "Trash", "XX", "2.0.0", "Recycle bin (restore & empty)", "SYSTEM", 6, setOf(Capability.CAP_VFS_READ, Capability.CAP_VFS_WRITE), system = true),
+            AppPackageManifest("gallery", "Gallery", "<>", "2.0.0", "Image viewer, hash & import", "MEDIA", 14, setOf(Capability.CAP_VFS_READ, Capability.CAP_VFS_WRITE), system = false),
+            AppPackageManifest("browser", "Browser", "@@", "2.0.0", "Embedded WebView + bookmarks", "NET", 24, setOf(Capability.CAP_NET_DIAG), system = false),
+            AppPackageManifest("editor", "Editor", "ed", "2.0.0", "nano-style text & .sh editor", "APPS", 8, setOf(Capability.CAP_VFS_READ, Capability.CAP_VFS_WRITE), system = false),
+            AppPackageManifest("notes", "Notes", "nt", "2.0.0", "Persistent markdown notes", "APPS", 7, setOf(Capability.CAP_VFS_READ, Capability.CAP_VFS_WRITE), system = false),
+            AppPackageManifest("calc", "Calc", "+=", "2.0.0", "Math + HEX/BIN programmer calc", "APPS", 5, emptySet(), system = false),
+            AppPackageManifest("clock", "Clock", "00", "2.0.0", "Clock, stopwatch & focus timer", "APPS", 6, setOf(Capability.CAP_HAL_HAPTIC), system = false),
+            AppPackageManifest("netprobe", "NetProbe", "np", "2.0.0", "Authorized TCP/port & DNS probe", "SECOPS", 14, setOf(Capability.CAP_NET_DIAG, Capability.CAP_SEC_AUDIT), system = true),
+            AppPackageManifest("vulnaudit", "VulnAudit", "va", "2.0.0", "Defensive config & posture scan", "SECOPS", 16, setOf(Capability.CAP_NET_DIAG, Capability.CAP_SEC_AUDIT), system = true),
+            AppPackageManifest("cryptolab", "CryptoLab", "cr", "2.0.0", "Hash, B64, JWT, entropy & TOTP", "SECOPS", 10, setOf(Capability.CAP_CRYPTO), system = true),
+            AppPackageManifest("auditlog", "AuditLog", "au", "2.0.0", "Hash-chained log verifier", "SECOPS", 8, setOf(Capability.CAP_SEC_AUDIT), system = true),
+            AppPackageManifest("apkg", "Packages", "pk", "2.0.0", "OTA .aapp manager", "SYSTEM", 7, setOf(Capability.CAP_VFS_WRITE), system = true),
+            AppPackageManifest("settings", "Settings", "::", "2.0.0", "Themes, PIN, pairing & info", "SYSTEM", 7, setOf(Capability.CAP_SEC_AUDIT, Capability.CAP_HAL_HAPTIC), system = true)
         ).forEach { packages[it.id] = it }
     }
 
@@ -253,9 +257,7 @@ class AnishKernel(
     private fun loadPersistedPackages() {
         vfs.ls("/apps").filter { it.endsWith(".aapp") }.forEach { file ->
             val raw = vfs.read("/apps/$file").getOrNull() ?: return@forEach
-            runCatching { AppPackageManifest.decode(raw) }.getOrNull()?.let { pkg ->
-                packages[pkg.id] = pkg
-            }
+            runCatching { AppPackageManifest.decode(raw) }.getOrNull()?.let { packages[it.id] = it }
         }
     }
 
@@ -264,24 +266,20 @@ class AnishKernel(
     }
 
     fun uptimeSec(): Long = ((System.currentTimeMillis() - bootedAtMs) / 1000L).coerceAtLeast(0L)
-
     fun listProcesses(): List<ProcessEntry> = processes.values.sortedBy { it.pid }
-
-    fun listPackages(): List<AppPackageManifest> = packages.values.sortedWith(compareByDescending<AppPackageManifest> { it.system }.thenBy { it.name })
-
+    fun listPackages(): List<AppPackageManifest> = packages.values.sortedWith(compareBy({ it.category }, { it.name }))
     fun getPackage(id: String): AppPackageManifest? = packages[id]
-
     fun totalRamUsedMb(): Int = processes.values.filter { it.state != "KILLED" }.sumOf { it.ramMb }
 
     fun spawnProcess(pkgId: String, actor: String = "shell"): Result<ProcessEntry> {
-        if (runLevel == RunLevel.LOCKDOWN && pkgId != "secops" && pkgId != "sys") {
+        if (runLevel == RunLevel.LOCKDOWN && pkgId != "settings" && pkgId != "auditlog" && pkgId != "vulnaudit") {
             audit.record(actor, "proc.spawn.denied", "$pkgId blocked in LOCKDOWN")
             return Result.failure(SecurityException("Denied: OS is in LOCKDOWN mode"))
         }
         val pkg = packages[pkgId] ?: return Result.failure(NoSuchElementException("Package not installed: $pkgId"))
         processes.values.firstOrNull { it.pkgId == pkgId && it.state == "RUNNING" }?.let { return Result.success(it) }
         val pid = nextPid.incrementAndGet()
-        val entry = ProcessEntry(pid, "${pkg.id}.aapp", pkg.id, "RUNNING", pkg.ramBudgetMb, protected = false, System.currentTimeMillis(), pkg.capabilities, actor)
+        val entry = ProcessEntry(pid, pkg.id, pkg.id, "RUNNING", pkg.ramBudgetMb, protected = false, System.currentTimeMillis(), pkg.capabilities, actor)
         processes[pid] = entry
         audit.record(actor, "proc.spawn", "pid=$pid pkg=$pkgId")
         host.onStateChanged()
@@ -292,7 +290,7 @@ class AnishKernel(
         val entry = processes[pid] ?: return Result.failure(NoSuchElementException("PID $pid not found"))
         if (entry.protected) {
             audit.record(actor, "proc.kill.denied", "pid=$pid (${entry.name})")
-            return Result.failure(SecurityException("Denied: ${entry.name} (PID $pid) is a protected kernel daemon"))
+            return Result.failure(SecurityException("Denied: ${entry.name} (PID $pid) is a protected daemon"))
         }
         processes.remove(pid)
         audit.record(actor, "proc.kill", "pid=$pid (${entry.name})")
@@ -330,9 +328,11 @@ class AnishKernel(
         return Result.success("Removed $pkgId.aapp")
     }
 
-    fun checkCapability(pkgId: String, cap: Capability): Boolean {
-        val pkg = packages[pkgId] ?: return false
-        return pkg.capabilities.contains(cap)
+    fun changePin(newPin: String, actor: String = "user"): Result<String> {
+        if (!newPin.matches(Regex("\\d{4,8}"))) return Result.failure(IllegalArgumentException("PIN must be 4-8 digits"))
+        vaultPinHash = AuditChain.sha256Hex(newPin)
+        audit.record(actor, "sec.pin.changed", "length=${newPin.length}")
+        return Result.success("PIN updated")
     }
 
     fun setTheme(newTheme: OsTheme, actor: String = "user") {
@@ -409,9 +409,7 @@ class AnishKernel(
                 }
                 CommandType.LAUNCH_MODULE -> {
                     val target = cmd.args["module"] ?: "home"
-                    if (target != "home" && target != "launcher" && target != "shade" && target != "switcher") {
-                        spawnProcess(target, actor).getOrThrow()
-                    }
+                    if (packages.containsKey(target)) spawnProcess(target, actor).getOrThrow()
                     activeView = target
                     host.onNavigate(target)
                     host.onStateChanged()
@@ -419,8 +417,7 @@ class AnishKernel(
                 }
                 CommandType.KILL_PROCESS -> {
                     val pid = cmd.args["pid"]?.toIntOrNull() ?: return CommandAck(cmd.id, false, "Missing pid")
-                    val msg = killProcess(pid, actor).getOrThrow()
-                    CommandAck(cmd.id, true, msg)
+                    CommandAck(cmd.id, true, killProcess(pid, actor).getOrThrow())
                 }
                 CommandType.SET_THEME -> {
                     val th = OsTheme.fromId(cmd.args["theme"])
@@ -432,34 +429,22 @@ class AnishKernel(
                     setRunLevel(rl, actor)
                     CommandAck(cmd.id, true, "RunLevel -> ${rl.label}")
                 }
-                CommandType.LOCK_WATCH -> {
-                    lock(actor)
-                    CommandAck(cmd.id, true, "Watch vault locked")
-                }
-                CommandType.UNLOCK_WATCH -> {
-                    forceUnlock(actor)
-                    CommandAck(cmd.id, true, "Watch vault unlocked")
-                }
+                CommandType.LOCK_WATCH -> { lock(actor); CommandAck(cmd.id, true, "Watch vault locked") }
+                CommandType.UNLOCK_WATCH -> { forceUnlock(actor); CommandAck(cmd.id, true, "Watch vault unlocked") }
                 CommandType.SET_AOD -> {
                     val en = cmd.args["enabled"].toBoolean()
                     setAod(en, actor)
                     CommandAck(cmd.id, true, "AOD -> $en")
                 }
                 CommandType.FOCUS_START -> {
-                    spawnProcess("focus", actor)
+                    spawnProcess("clock", actor)
                     onFocusAction?.invoke("START:${cmd.args["minutes"] ?: ""}")
-                    activeView = "focus"
-                    host.onNavigate("focus")
-                    CommandAck(cmd.id, true, "Focus daemon started")
+                    activeView = "clock"
+                    host.onNavigate("clock")
+                    CommandAck(cmd.id, true, "Focus timer started")
                 }
-                CommandType.FOCUS_PAUSE -> {
-                    onFocusAction?.invoke("PAUSE")
-                    CommandAck(cmd.id, true, "Focus daemon paused")
-                }
-                CommandType.FOCUS_RESET -> {
-                    onFocusAction?.invoke("RESET")
-                    CommandAck(cmd.id, true, "Focus timer reset")
-                }
+                CommandType.FOCUS_PAUSE -> { onFocusAction?.invoke("PAUSE"); CommandAck(cmd.id, true, "Paused") }
+                CommandType.FOCUS_RESET -> { onFocusAction?.invoke("RESET"); CommandAck(cmd.id, true, "Reset") }
                 CommandType.PUSH_ALERT -> {
                     val level = cmd.args["level"] ?: "OPS"
                     val msg = cmd.args["msg"] ?: "Signal"
@@ -478,22 +463,21 @@ class AnishKernel(
                 }
                 CommandType.DELETE_VFS -> {
                     val path = cmd.args["path"] ?: return CommandAck(cmd.id, false, "Missing path")
-                    val removed = vfs.rm(path).getOrThrow()
-                    audit.record(actor, "vfs.rm", removed)
+                    val trashed = vfs.trash(path).getOrThrow()
+                    audit.record(actor, "vfs.trash", trashed.originalPath)
                     host.onStateChanged()
-                    CommandAck(cmd.id, true, "Removed $removed")
+                    CommandAck(cmd.id, true, "Moved ${trashed.originalPath} to Trash")
                 }
                 CommandType.INSTALL_PKG -> {
                     val raw = cmd.args["manifest"] ?: return CommandAck(cmd.id, false, "Missing manifest")
                     val pkg = AppPackageManifest.decode(raw)
                     val msg = installPackage(pkg, actor).getOrThrow()
-                    host.onAlert("OPS", "Installed ${pkg.name} v${pkg.version}")
+                    host.onAlert("OPS", "Installed ${pkg.name}")
                     CommandAck(cmd.id, true, msg)
                 }
                 CommandType.REMOVE_PKG -> {
                     val id = cmd.args["id"] ?: return CommandAck(cmd.id, false, "Missing package id")
-                    val msg = removePackage(id, actor).getOrThrow()
-                    CommandAck(cmd.id, true, msg)
+                    CommandAck(cmd.id, true, removePackage(id, actor).getOrThrow())
                 }
                 CommandType.EXEC_SHELL -> {
                     val line = cmd.args["cmd"] ?: return CommandAck(cmd.id, false, "Missing command")
@@ -501,12 +485,9 @@ class AnishKernel(
                     audit.record(actor, "shell.rpc", line)
                     CommandAck(cmd.id, true, exec(line))
                 }
-                CommandType.REQUEST_TELEMETRY -> {
-                    CommandAck(cmd.id, true, telemetry().encode())
-                }
+                CommandType.REQUEST_TELEMETRY -> CommandAck(cmd.id, true, telemetry().encode())
                 CommandType.REBOOT_OS -> {
-                    val snap = vfs.exportPersistableSnapshot()
-                    boot(snap)
+                    boot(vfs.exportPersistableSnapshot())
                     activeView = "boot"
                     host.onNavigate("boot")
                     CommandAck(cmd.id, true, "Rebooted AnishOS")

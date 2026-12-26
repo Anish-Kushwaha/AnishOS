@@ -9,8 +9,8 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="AnishOS Control"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:label="AnishOS"
+        android:theme="@style/PhoneTheme"
         android:supportsRtl="true">
         <activity
             android:name="com.anishexperiments.anishos.PhoneMainActivity"

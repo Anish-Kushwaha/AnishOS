@@ -1,18 +1,34 @@
 package com.anishexperiments.anishos
 
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.CountDownTimer
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.anishexperiments.anishos.kernel.CalcEngine
 import com.anishexperiments.anishos.protocol.AnishProtocol
 import com.anishexperiments.anishos.protocol.AppPackageManifest
 import com.anishexperiments.anishos.protocol.Capability
@@ -20,45 +36,101 @@ import com.anishexperiments.anishos.protocol.CommandAck
 import com.anishexperiments.anishos.protocol.CommandType
 import com.anishexperiments.anishos.protocol.OsTheme
 import com.anishexperiments.anishos.protocol.RunLevel
+import com.anishexperiments.anishos.secops.CryptoToolkit
+import com.anishexperiments.anishos.secops.LocalPostureInput
+import com.anishexperiments.anishos.secops.NetDiagnostics
+import com.anishexperiments.anishos.secops.NetProbeEngine
+import com.anishexperiments.anishos.secops.VulnAuditEngine
 import com.google.android.gms.wearable.Wearable
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * AnishOS v1.0 Mother Phone Master Control Plane.
- * Controls every Watch Guest OS subsystem over HMAC-SHA256 signed Wear Data Layer IPC,
- * deploys OTA .aapp packages, provides remote watchctl shell, full SecOps workbench,
- * and retains encrypted Supabase account auth.
+ * AnishOS v2.0 Mother Phone OS — clean Linux TTY / tiling-WM desktop hosting
+ * 17 standalone native apps (Terminal, SysMon, Files, Trash, Gallery, Browser,
+ * Editor, Notes, Calc, Clock, NetProbe, VulnAudit, CryptoLab, AuditLog,
+ * WatchCtrl, Packages, Settings) + HMAC-SHA256 Watch hypervisor control.
  */
 class PhoneMainActivity : Activity(), PhoneOsController.Observer {
-    private val black = Color.rgb(3, 6, 11)
-    private val surface = Color.rgb(9, 15, 25)
-    private val surfaceAlt = Color.rgb(14, 24, 39)
-    private val blue = Color.rgb(0, 183, 255)
-    private val cyan = Color.rgb(65, 224, 255)
-    private val white = Color.rgb(239, 248, 255)
-    private val muted = Color.rgb(122, 152, 176)
-    private val border = Color.rgb(20, 68, 98)
-    private val green = Color.rgb(34, 229, 139)
-    private val red = Color.rgb(239, 68, 68)
-    private val amber = Color.rgb(245, 158, 11)
+    // Classic Linux dark charcoal palette (zero neon-blue wash)
+    private val bg = Color.rgb(13, 17, 23)
+    private val barBg = Color.rgb(10, 13, 18)
+    private val panelBg = Color.rgb(17, 22, 29)
+    private val surfaceBg = Color.rgb(22, 27, 34)
+    private val borderCol = Color.rgb(48, 54, 61)
+    private val fg = Color.rgb(230, 237, 243)
+    private val muted = Color.rgb(139, 148, 158)
+    private val red = Color.rgb(248, 81, 73)
+    private val amber = Color.rgb(210, 153, 34)
 
+    private val pickImageReq = 91
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var sessionStore: SecureSessionStore
     private lateinit var auth: PhoneAuthRepository
-    private lateinit var contentMount: LinearLayout
-    private lateinit var tabBar: LinearLayout
+    private lateinit var outerRoot: LinearLayout
+    private lateinit var topBarTitle: TextView
+    private lateinit var topBarRight: TextView
+    private lateinit var mount: LinearLayout
+    private lateinit var dock: LinearLayout
+    private lateinit var pageScroll: ScrollView
 
-    private var currentTab = "deck"
-    private var shellTarget = "PHONE" // PHONE or WATCH
-    private var shellLines = ArrayList<String>().apply {
-        add("AnishOS watchctl v${AnishProtocol.OS_VERSION}")
-        add("Toggle target between PHONE (local) and WATCH (signed RPC).")
-    }
-    private var secOutput = "Run any defensive/researcher check below. Network checks target only the host you enter."
+    private var currentApp = "home"
+    private var shellTarget = "PHONE"
+    private var fmDir = "/home/anish"
+    private var editorPath = "/home/anish/Notes/checklist.md"
+    private var browserUrl = "https://anishkushwaha.co.in"
+    private var browserJsEnabled = false
+    private var netHost = "anishkushwaha.co.in"
+    private var netPorts = "common"
+    private var netAuthorized = true
+    private var netOutput = "Authorized TCP service discovery (max 64 ports). Enter target and run probe."
+    private var vulnTarget = "anishkushwaha.co.in"
+    private var vulnOutput = "Run Local Host Posture or audit an authorized URL/host."
+    private var cryptoOutput = "Offline SHA-256/512/MD5, Base64/Hex/URL, JWT, Entropy & TOTP."
+    private var calcExpr = "(0xFF * 4) + 2"
+    private var calcOut = CalcEngine.formatProgrammer(1022.0)
+    private var selectedGalleryFile: File? = null
+    private var focusSec = 25 * 60L
+    private var focusRunning = false
+    private var focusTimer: CountDownTimer? = null
     private var authStatus = "Checking session…"
-    private var cachedSessionEmail = ""
+    private var cachedEmail = ""
+    private var watchTab = "twin"
+
+    private val shellLines = ArrayList<String>().apply {
+        add("AnishOS ${AnishProtocol.OS_VERSION} (${AnishProtocol.OS_CODENAME}) — anish@phone")
+        add("Type 'help' for Linux shell, 'trash', 'calc', or 'sec help'.")
+    }
 
     private val ctrl get() = PhoneOsController
+    private val accent get() = Color.parseColor(ctrl.kernel.theme.accentHex)
+
+    private data class AppTile(val id: String, val glyph: String, val label: String, val group: String)
+
+    private val appGrid = listOf(
+        AppTile("terminal", ">_", "Terminal", "SYS"),
+        AppTile("sysmon", "##", "SysMon", "SYS"),
+        AppTile("files", "[]", "Files", "SYS"),
+        AppTile("trash", "XX", "Trash", "SYS"),
+        AppTile("gallery", "<>", "Gallery", "APP"),
+        AppTile("browser", "@@", "Browser", "APP"),
+        AppTile("editor", "ed", "Editor", "APP"),
+        AppTile("notes", "nt", "Notes", "APP"),
+        AppTile("calc", "+=", "Calc", "APP"),
+        AppTile("clock", "00", "Clock", "APP"),
+        AppTile("netprobe", "np", "NetProbe", "SEC"),
+        AppTile("vulnaudit", "va", "VulnAudit", "SEC"),
+        AppTile("cryptolab", "cr", "CryptoLab", "SEC"),
+        AppTile("auditlog", "au", "AuditLog", "SEC"),
+        AppTile("watchctrl", "wc", "WatchCtrl", "OS"),
+        AppTile("apkg", "pk", "Packages", "OS"),
+        AppTile("settings", "::", "Settings", "OS")
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,509 +138,820 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         ctrl.addObserver(this)
         sessionStore = SecureSessionStore(this)
         auth = PhoneAuthRepository(sessionStore)
-        window.statusBarColor = black
-        window.navigationBarColor = black
 
-        val outer = LinearLayout(this).apply {
+        window.statusBarColor = barBg
+        window.navigationBarColor = barBg
+
+        outerRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(black)
+            setBackgroundColor(bg)
+            // Proper Android 15 edge-to-edge WindowInsets so nothing clips under status/nav bars
+            setOnApplyWindowInsetsListener { v, insets ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                }
+                insets
+            }
         }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(22), dp(18), dp(10))
-            setBackgroundColor(Color.rgb(5, 10, 18))
-        }
-        val topRow = hrow()
-        topRow.addView(tv("⚚A⚚ ANISHOS", 14f, blue, true, true), LinearLayout.LayoutParams(0, -2, 1f))
-        topRow.addView(tv("MASTER CTRL", 10f, cyan, true, true))
-        header.addView(topRow)
-        header.addView(tv("${AnishProtocol.OWNER_NAME} · ${AnishProtocol.ORG_NAME}", 10f, muted))
-        outer.addView(header)
 
-        val tabScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            setBackgroundColor(Color.rgb(5, 10, 18))
-            setPadding(dp(14), dp(4), dp(14), dp(10))
+        // Top window chrome bar
+        val topBar = hrow().apply {
+            setBackgroundColor(barBg)
+            setPadding(dp(14), dp(11), dp(14), dp(11))
         }
-        tabBar = hrow()
-        tabScroll.addView(tabBar)
-        outer.addView(tabScroll)
+        topBarTitle = tv("anish@phone:~", 13f, accent, true).apply {
+            setOnClickListener { openApp("home") }
+        }
+        topBarRight = tv("", 11f, muted)
+        topBar.addView(topBarTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        topBar.addView(topBarRight)
+        outerRoot.addView(topBar)
+        outerRoot.addView(View(this).apply { setBackgroundColor(borderCol) }, LinearLayout.LayoutParams(-1, dp(1)))
 
-        val pageScroll = ScrollView(this).apply {
+        pageScroll = ScrollView(this).apply {
             isFillViewport = true
-            setPadding(dp(16), dp(14), dp(16), dp(24))
+            setBackgroundColor(bg)
+            setPadding(dp(12), dp(12), dp(12), dp(16))
         }
-        contentMount = vcol()
-        pageScroll.addView(contentMount)
-        outer.addView(pageScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        mount = vcol()
+        pageScroll.addView(mount)
+        outerRoot.addView(pageScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        setContentView(outer)
+        // Bottom Linux taskbar dock
+        outerRoot.addView(View(this).apply { setBackgroundColor(borderCol) }, LinearLayout.LayoutParams(-1, dp(1)))
+        dock = hrow().apply {
+            setBackgroundColor(barBg)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        outerRoot.addView(dock)
+
+        setContentView(outerRoot)
         refreshAuthAsync()
-        renderTab()
+        render()
     }
 
     override fun onDestroy() {
+        focusTimer?.cancel()
         ctrl.removeObserver(this)
         executor.shutdown()
         super.onDestroy()
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pickImageReq && resultCode == RESULT_OK) {
+            val uri: Uri = data?.data ?: return
+            executor.execute {
+                runCatching {
+                    val dir = File(filesDir, "pictures").apply { mkdirs() }
+                    val outFile = File(dir, "img_${System.currentTimeMillis()}.png")
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                    }
+                    ctrl.kernel.audit.record("gallery", "import", outFile.name)
+                    runOnUiThread {
+                        selectedGalleryFile = outFile
+                        if (currentApp == "gallery") render()
+                    }
+                }
+            }
+        }
+    }
+
     override fun onControllerUpdate() = runOnUiThread {
-        if (currentTab == "deck" || currentTab == "ipc") renderTab()
+        updateHeader()
+        if (currentApp == "watchctrl") render()
     }
 
     override fun onAckReceived(ack: CommandAck) = runOnUiThread {
-        if (currentTab == "shell") {
+        if (currentApp == "terminal") {
             shellLines.add("[WATCH ${if (ack.ok) "OK" else "ERR"}] ${ack.output}")
-            while (shellLines.size > 50) shellLines.removeAt(0)
-            renderTab()
+            while (shellLines.size > 80) shellLines.removeAt(0)
+            render()
         }
     }
 
     private fun refreshAuthAsync() {
         executor.execute {
-            val session = auth.currentSession()
+            val s = auth.currentSession()
             runOnUiThread {
-                if (session != null) {
-                    cachedSessionEmail = session.email.ifBlank { session.userId.take(8) }
-                    authStatus = "Signed in: $cachedSessionEmail"
+                if (s != null) {
+                    cachedEmail = s.email.ifBlank { s.userId.take(8) }
+                    authStatus = "Signed in: $cachedEmail"
                 } else {
-                    cachedSessionEmail = ""
-                    authStatus = "Not signed in (local watch control still works after pairing)"
+                    cachedEmail = ""
+                    authStatus = "Offline (watch pairing still works locally)"
                 }
-                if (currentTab == "auth") renderTab()
+                if (currentApp == "settings" || currentApp == "watchctrl") render()
             }
         }
     }
 
+    private fun openApp(id: String) {
+        currentApp = id
+        if (ctrl.kernel.getPackage(id) != null) ctrl.kernel.spawnProcess(id, "ui")
+        pageScroll.scrollTo(0, 0)
+        render()
+    }
+
+    private fun updateHeader() {
+        val m = ctrl.hal.readMetrics()
+        val hhmm = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())
+        val linked = getSharedPreferences(PhoneDataLayerService.PREFS, MODE_PRIVATE).getBoolean(PhoneDataLayerService.KEY_LINKED, false)
+        topBarTitle.setTextColor(accent)
+        topBarTitle.text = if (currentApp == "home") "anish@phone:~" else "< $currentApp  |  anish@phone"
+        topBarRight.text = "${if (linked) "W:OK" else "W:--"}  BAT:${m.batteryPct}%  $hhmm"
+    }
+
+    private fun renderDock() {
+        dock.removeAllViews()
+        listOf(
+            "home" to "Apps",
+            "terminal" to "Term",
+            "files" to "Files",
+            "sysmon" to "htop",
+            "watchctrl" to "Watch"
+        ).forEach { (id, label) ->
+            val active = currentApp == id
+            val b = tv(if (active) "[$label]" else label, 11.5f, if (active) accent else muted, active).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                background = if (active) box(surfaceBg, accent, 4) else null
+                setOnClickListener { openApp(id) }
+            }
+            dock.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        }
+    }
+
+    private fun render() {
+        updateHeader()
+        renderDock()
+        mount.removeAllViews()
+        when (currentApp) {
+            "home" -> buildHome()
+            "terminal" -> buildTerminal()
+            "sysmon" -> buildSysMon()
+            "files" -> buildFiles()
+            "trash" -> buildTrash()
+            "gallery" -> buildGallery()
+            "browser" -> buildBrowser()
+            "editor" -> buildEditor()
+            "notes" -> buildNotes()
+            "calc" -> buildCalc()
+            "clock" -> buildClock()
+            "netprobe" -> buildNetProbe()
+            "vulnaudit" -> buildVulnAudit()
+            "cryptolab" -> buildCryptoLab()
+            "auditlog" -> buildAuditLog()
+            "watchctrl" -> buildWatchCtrl()
+            "apkg" -> buildPackages()
+            "settings" -> buildSettings()
+        }
+    }
+
+    // ---- UI primitives ----
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun vcol() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun hrow() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-    private fun gap(parent: LinearLayout, h: Int) = parent.addView(View(this), LinearLayout.LayoutParams(1, dp(h)))
-
-    private fun box(fill: Int = surface, stroke: Int = border, r: Int = 14) = GradientDrawable().apply {
-        setColor(fill)
-        cornerRadius = dp(r).toFloat()
-        setStroke(dp(1), stroke)
+    private fun gap(p: LinearLayout, h: Int) = p.addView(View(this), LinearLayout.LayoutParams(1, dp(h)))
+    private fun box(fill: Int = panelBg, stroke: Int = borderCol, r: Int = 5) = GradientDrawable().apply {
+        setColor(fill); cornerRadius = dp(r).toFloat(); setStroke(dp(1), stroke)
     }
 
-    private fun tv(text: String, size: Float, color: Int = white, bold: Boolean = false, mono: Boolean = false) =
-        TextView(this).apply {
-            this.text = text
-            textSize = size
-            setTextColor(color)
-            typeface = when {
-                mono && bold -> Typeface.create("monospace", Typeface.BOLD)
-                mono -> Typeface.MONOSPACE
-                bold -> Typeface.create("sans-serif-black", Typeface.BOLD)
-                else -> Typeface.DEFAULT
-            }
-            includeFontPadding = false
-        }
-
-    private fun field(hint: String, password: Boolean = false) = EditText(this).apply {
-        this.hint = hint
-        setHintTextColor(muted)
-        setTextColor(white)
-        textSize = 13f
-        setPadding(dp(12), dp(10), dp(12), dp(10))
-        background = box(surfaceAlt, border, 10)
-        inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    private fun tv(s: String, size: Float, color: Int = fg, bold: Boolean = false) = TextView(this).apply {
+        text = s; textSize = size; setTextColor(color)
+        typeface = if (bold) Typeface.create("monospace", Typeface.BOLD) else Typeface.MONOSPACE
+        includeFontPadding = false
     }
 
-    private fun card(title: String, subtitle: String? = null): LinearLayout {
-        val c = vcol().apply {
-            setPadding(dp(14), dp(13), dp(14), dp(13))
-            background = box()
-        }
-        c.addView(tv(title.uppercase(), 10f, cyan, true, true))
-        subtitle?.let { gap(c, 3); c.addView(tv(it, 11f, muted)) }
-        gap(c, 9)
-        contentMount.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+    private fun section(title: String): LinearLayout {
+        val c = vcol().apply { background = box(panelBg, borderCol, 5); setPadding(dp(12), dp(10), dp(12), dp(10)) }
+        c.addView(tv(title, 10.5f, accent, true))
+        gap(c, 7)
+        mount.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         return c
     }
 
-    private fun primaryBtn(label: String, bg: Int = blue, fg: Int = black, onClick: () -> Unit): TextView =
-        tv(label.uppercase(), 11f, fg, true, true).apply {
-            gravity = Gravity.CENTER
-            background = box(bg, bg, 12)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            setOnClickListener { onClick() }
-        }
-
-    private fun ghostBtn(label: String, stroke: Int = border, fg: Int = white, onClick: () -> Unit): TextView =
-        tv(label.uppercase(), 10.5f, fg, true, true).apply {
-            gravity = Gravity.CENTER
-            background = box(surfaceAlt, stroke, 10)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            setOnClickListener { onClick() }
-        }
-
-    private fun renderTabs() {
-        tabBar.removeAllViews()
-        listOf(
-            "deck" to "DECK",
-            "apps" to ".AAPP",
-            "vfs" to "ANISHFS",
-            "shell" to "WATCHCTL",
-            "secops" to "SECOPS",
-            "ipc" to "IPC",
-            "auth" to "AUTH"
-        ).forEach { (id, label) ->
-            val active = currentTab == id
-            val b = tv(label, 10.5f, if (active) black else cyan, true, true).apply {
-                background = box(if (active) blue else surface, border, 16)
-                setPadding(dp(12), dp(7), dp(12), dp(7))
-                setOnClickListener { currentTab = id; renderTab() }
-            }
-            tabBar.addView(b, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
-        }
-    }
-
-    private fun renderTab() {
-        renderTabs()
-        contentMount.removeAllViews()
-        when (currentTab) {
-            "deck" -> buildDeck()
-            "apps" -> buildApps()
-            "vfs" -> buildVfs()
-            "shell" -> buildShell()
-            "secops" -> buildSecOps()
-            "ipc" -> buildIpc()
-            "auth" -> buildAuth()
-        }
-    }
-
-    private fun buildDeck() {
-        val prefs = getSharedPreferences(PhoneDataLayerService.PREFS, MODE_PRIVATE)
-        val linked = prefs.getBoolean(PhoneDataLayerService.KEY_LINKED, false)
-        val tel = ctrl.latestTelemetry
-
-        val twin = card(
-            "Watch Digital Twin",
-            if (linked) "HMAC-SHA256 channel ${if (ctrl.hasSecret()) "ARMED" else "NEEDS RE-PAIR"}"
-            else "No watch linked — open AUTH tab to pair."
-        )
-        if (tel != null) {
-            twin.addView(
-                tv(
-                    "BAT: ${tel.batteryPct}%${if (tel.charging) " ⚡" else ""}   VIEW: ${tel.activeView}   RL: ${tel.runLevel.label}\n" +
-                        "RAM: ${tel.ramUsedMb}/${tel.ramTotalMb}MB   PIDs: ${tel.processCount}   PKGs: ${tel.installedPkgCount}\n" +
-                        "KERN: ${tel.hostKernelRelease} (API ${tel.hostAndroidApi})\n" +
-                        "IP: ${tel.localIp}   DISK FREE: ${tel.storageFreeMb}MB\n" +
-                        "AUDIT HEAD: ${tel.auditHeadHash}",
-                    11f, white, mono = true
-                )
-            )
-        } else {
-            twin.addView(tv("Awaiting watch telemetry heartbeat…", 11.5f, muted, mono = true))
-        }
-        gap(twin, 8)
-        twin.addView(primaryBtn("Pull Live Telemetry") { ctrl.sendCommand(CommandType.REQUEST_TELEMETRY) })
-        gap(twin, 6)
-        twin.addView(tv("Last: ${ctrl.lastAckLog}", 10f, muted, mono = true))
-
-        val rpc = card("Instant Kernel Controls", "Signed RPCs executed directly by Watch AnishKernel")
-        val r1 = hrow()
-        r1.addView(ghostBtn("Ping Watch") { ctrl.sendCommand(CommandType.PING_HAPTIC) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        r1.addView(ghostBtn("Lock") { ctrl.sendCommand(CommandType.LOCK_WATCH) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        r1.addView(ghostBtn("Unlock") { ctrl.sendCommand(CommandType.UNLOCK_WATCH) }, LinearLayout.LayoutParams(0, -2, 1f))
-        rpc.addView(r1)
-        gap(rpc, 6)
-        val r2 = hrow()
-        r2.addView(ghostBtn("Focus 25m") { ctrl.sendCommand(CommandType.FOCUS_START, mapOf("minutes" to "25")) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        r2.addView(ghostBtn("AOD On") { ctrl.sendCommand(CommandType.SET_AOD, mapOf("enabled" to "true")) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        r2.addView(ghostBtn("Reboot") { ctrl.sendCommand(CommandType.REBOOT_OS) }, LinearLayout.LayoutParams(0, -2, 1f))
-        rpc.addView(r2)
-        gap(rpc, 6)
-        rpc.addView(primaryBtn("PANIC LOCKDOWN", red, white) { ctrl.sendCommand(CommandType.PANIC_LOCKDOWN) })
-
-        val alertCard = card("Push Watch Alert Overlay")
-        val msgIn = field("Alert message…").apply { setText("SecOps check complete — all green") }
-        alertCard.addView(msgIn)
-        gap(alertCard, 6)
-        val ar = hrow()
-        listOf("OPS" to blue, "SEC" to amber, "CRITICAL" to red).forEach { (lvl, col) ->
-            ar.addView(ghostBtn(lvl, col, col) {
-                ctrl.sendCommand(CommandType.PUSH_ALERT, mapOf("level" to lvl, "msg" to msgIn.text.toString()))
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        }
-        alertCard.addView(ar)
-
-        val themeCard = card("Live Theme Engine & RunLevel")
-        val tr = hrow()
-        OsTheme.entries.take(3).forEach { th ->
-            tr.addView(ghostBtn(th.id, Color.parseColor(th.accentHex), Color.parseColor(th.glowHex)) {
-                ctrl.sendCommand(CommandType.SET_THEME, mapOf("theme" to th.id))
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
-        }
-        themeCard.addView(tr)
-        gap(themeCard, 5)
-        val tr2 = hrow()
-        listOf(RunLevel.NORMAL, RunLevel.FOCUS, RunLevel.STEALTH).forEach { rl ->
-            tr2.addView(ghostBtn(rl.label) {
-                ctrl.sendCommand(CommandType.SET_RUNLEVEL, mapOf("runlevel" to rl.label))
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
-        }
-        themeCard.addView(tr2)
-
-        val procCard = card("Remote Watch Processes (${tel?.processes?.size ?: 0})")
-        if (tel?.processes.isNullOrEmpty()) {
-            procCard.addView(tv("Pull telemetry to inspect watch PIDs.", 11f, muted))
-        } else {
-            tel!!.processes.forEach { p ->
-                val row = hrow()
-                row.addView(tv("${p.pid} · ${p.name} (${p.ramMb}M)", 11f, white, mono = true), LinearLayout.LayoutParams(0, -2, 1f))
-                if (p.protected) row.addView(tv("SYS", 9.5f, muted, true, true))
-                else row.addView(ghostBtn("Kill", red, red) { ctrl.sendCommand(CommandType.KILL_PROCESS, mapOf("pid" to p.pid.toString())) })
-                procCard.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
-            }
-        }
-    }
-
-    private fun buildApps() {
-        val c = card("OTA Package Repository (.aapp)", "Deploy live script apps onto Watch /apps — no APK rebuild needed.")
-        ctrl.catalog.forEach { pkg ->
-            val installed = ctrl.latestTelemetry?.installedPkgs?.contains(pkg.id) == true
-            val row = hrow()
-            val copy = vcol()
-            copy.addView(tv("${pkg.iconGlyph} ${pkg.name} v${pkg.version}", 12f, white, true, true))
-            copy.addView(tv(pkg.description, 10.5f, muted))
-            row.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(
-                if (installed) ghostBtn("Remove", red, red) { ctrl.sendCommand(CommandType.REMOVE_PKG, mapOf("id" to pkg.id)) }
-                else primaryBtn("Deploy") { ctrl.sendCommand(CommandType.INSTALL_PKG, mapOf("manifest" to pkg.encode())) }
-            )
-            c.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        }
-
-        val custom = card("Build & Push Custom .aapp Script")
-        val idIn = field("id (lowercase, e.g. mycheck)")
-        val nameIn = field("Display name")
-        val scriptIn = field("AnishShell script (e.g. uname -a; audit verify)")
-        custom.addView(idIn); gap(custom, 5)
-        custom.addView(nameIn); gap(custom, 5)
-        custom.addView(scriptIn); gap(custom, 8)
-        custom.addView(primaryBtn("Deploy Custom App to Watch") {
-            val id = idIn.text.toString().trim().lowercase()
-            if (id.isNotBlank()) {
-                val pkg = AppPackageManifest(
-                    id = id,
-                    name = nameIn.text.toString().ifBlank { id },
-                    iconGlyph = ">>",
-                    version = "1.0.0",
-                    description = "Custom script deployed from Mother Phone",
-                    category = "CUSTOM",
-                    ramBudgetMb = 6,
-                    capabilities = setOf(Capability.CAP_VFS_READ, Capability.CAP_SEC_AUDIT),
-                    entryType = "SCRIPT",
-                    scriptBody = scriptIn.text.toString().ifBlank { "uname -a" }
-                )
-                ctrl.sendCommand(CommandType.INSTALL_PKG, mapOf("manifest" to pkg.encode()))
-            }
-        })
-    }
-
-    private fun buildVfs() {
-        val pushCard = card("Push File into Watch AnishFS")
-        val pathIn = field("/vault/note.txt").apply { setText("/vault/from_phone.txt") }
-        val bodyIn = field("File content…").apply { setText("Mission sync from Anish Mother Phone.") }
-        pushCard.addView(pathIn); gap(pushCard, 5)
-        pushCard.addView(bodyIn); gap(pushCard, 8)
-        pushCard.addView(primaryBtn("Write to Watch VFS") {
-            ctrl.sendCommand(CommandType.WRITE_VFS, mapOf("path" to pathIn.text.toString(), "content" to bodyIn.text.toString()))
-        })
-
-        val phoneVfs = card("Local Phone /proc & AnishFS")
-        listOf("/proc/version", "/proc/uptime", "/sys/power/battery", "/dev/net0", "/etc/identity").forEach { path ->
-            val content = ctrl.kernel.vfs.read(path).getOrElse { it.message.orEmpty() }
-            phoneVfs.addView(tv(path, 10.5f, cyan, true, true))
-            phoneVfs.addView(tv(content, 10f, white, mono = true))
-            gap(phoneVfs, 6)
-        }
-    }
-
-    private fun buildShell() {
-        val c = card("watchctl · Dual-Target Shell", "Target: $shellTarget")
-        val modeRow = hrow()
-        modeRow.addView(
-            if (shellTarget == "PHONE") primaryBtn("Phone Local") { shellTarget = "PHONE"; renderTab() }
-            else ghostBtn("Phone Local") { shellTarget = "PHONE"; renderTab() },
-            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) }
-        )
-        modeRow.addView(
-            if (shellTarget == "WATCH") primaryBtn("Watch Remote") { shellTarget = "WATCH"; renderTab() }
-            else ghostBtn("Watch Remote") { shellTarget = "WATCH"; renderTab() },
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
-        c.addView(modeRow)
-        gap(c, 8)
-
-        val logTv = tv(shellLines.takeLast(24).joinToString("\n"), 10.5f, white, mono = true).apply {
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = box(Color.rgb(4, 8, 14), border, 10)
+    private fun console(parent: LinearLayout, text: String) {
+        parent.addView(tv(text, 10.5f, fg).apply {
+            background = box(Color.rgb(8, 11, 16), borderCol, 4)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
             setTextIsSelectable(true)
-        }
-        c.addView(logTv)
-        gap(c, 8)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+    }
 
-        val cmdIn = field("ps | free | audit verify | sec cidr 10.0.0.0/8")
-        c.addView(cmdIn)
-        gap(c, 6)
-        c.addView(primaryBtn("Execute on $shellTarget") {
+    private fun input(parent: LinearLayout, hint: String, value: String = "", password: Boolean = false): EditText {
+        val e = EditText(this).apply {
+            this.hint = hint
+            setText(value)
+            setHintTextColor(muted)
+            setTextColor(fg)
+            textSize = 12f
+            typeface = Typeface.MONOSPACE
+            setSingleLine(true)
+            inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            background = box(Color.rgb(8, 11, 16), borderCol, 4)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+        }
+        parent.addView(e, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        return e
+    }
+
+    private fun btn(label: String, fgCol: Int = fg, fill: Int = surfaceBg, stroke: Int = borderCol, onClick: () -> Unit): TextView =
+        tv(label, 11f, fgCol, true).apply {
+            gravity = Gravity.CENTER
+            background = box(fill, stroke, 4)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            setOnClickListener { onClick() }
+        }
+
+    private fun fullBtn(p: LinearLayout, label: String, primary: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
+        val col = when { danger -> red; primary -> bg; else -> fg }
+        val fill = when { primary -> accent; else -> surfaceBg }
+        val stroke = when { danger -> red; primary -> accent; else -> borderCol }
+        p.addView(btn(label, col, fill, stroke, onClick), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+    }
+
+    private fun bar(label: String, pct: Int): String {
+        val p = pct.coerceIn(0, 100)
+        val n = (p / 5).coerceIn(0, 20)
+        return "$label [${"|".repeat(n)}${".".repeat(20 - n)}] ${p.toString().padStart(3)}%"
+    }
+
+    // ---- 0. Desktop Home Launcher ----
+    private fun buildHome() {
+        val m = ctrl.hal.readMetrics()
+        val ramPct = ((m.ramUsedMb * 100) / m.ramTotalMb.coerceAtLeast(1)).coerceIn(0, 100)
+        val dskPct = (((m.storageTotalMb - m.storageFreeMb) * 100L) / m.storageTotalMb.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
+
+        val sys = section("SYSTEM STATUS  //  AnishOS ${AnishProtocol.OS_VERSION}")
+        console(
+            sys,
+            "${bar("MEM", ramPct)}  ${m.ramUsedMb}/${m.ramTotalMb}MB\n" +
+                "${bar("DSK", dskPct)}  ${m.storageFreeMb}MB free\n" +
+                "${bar("BAT", m.batteryPct.coerceAtLeast(0))}\n" +
+                "host=${m.hostname}  kern=${m.kernelRelease}\n" +
+                "procs=${ctrl.kernel.listProcesses().size}  trash=${ctrl.kernel.vfs.listTrash().size}  ip=${m.localIp}"
+        )
+
+        val apps = section("APPLICATIONS (${appGrid.size})")
+        appGrid.chunked(3).forEach { chunk ->
+            val row = hrow()
+            chunk.forEachIndexed { idx, tile ->
+                val card = vcol().apply {
+                    gravity = Gravity.CENTER
+                    background = box(surfaceBg, if (tile.group == "SEC") amber else borderCol, 5)
+                    setPadding(dp(6), dp(10), dp(6), dp(10))
+                    setOnClickListener { openApp(tile.id) }
+                }
+                card.addView(tv("[${tile.glyph}]", 13f, if (tile.group == "SEC") amber else accent, true))
+                gap(card, 4)
+                card.addView(tv(tile.label, 10.5f, fg, true))
+                card.addView(tv(tile.group, 8.5f, muted))
+                row.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                    if (idx < chunk.lastIndex) rightMargin = dp(6)
+                })
+            }
+            repeat(3 - chunk.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { leftMargin = dp(6) })
+            }
+            apps.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        }
+    }
+
+    // ---- 1. Terminal ----
+    private fun buildTerminal() {
+        val c = section("TERMINAL (anish-term)  //  target=$shellTarget")
+        val modeRow = hrow()
+        modeRow.addView(btn("PHONE", if (shellTarget == "PHONE") bg else fg, if (shellTarget == "PHONE") accent else surfaceBg, accent) { shellTarget = "PHONE"; render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        modeRow.addView(btn("WATCH (RPC)", if (shellTarget == "WATCH") bg else fg, if (shellTarget == "WATCH") accent else surfaceBg, accent) { shellTarget = "WATCH"; render() }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(modeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
+        console(c, shellLines.takeLast(24).joinToString("\n"))
+        val cmdIn = input(c, "command (help, ls /, ps, trash list, calc 2+2, sec help)")
+        fullBtn(c, "EXECUTE ON $shellTarget", primary = true) {
             val line = cmdIn.text.toString().trim()
-            if (line.isBlank()) return@primaryBtn
-            cmdIn.setText("")
+            if (line.isBlank()) return@fullBtn
             shellLines.add("[$shellTarget]$ $line")
             if (shellTarget == "PHONE") {
                 executor.execute {
                     val out = ctrl.shell.execute(line)
                     runOnUiThread {
-                        if (out == "__CLEAR__") shellLines.clear() else if (out.isNotBlank()) shellLines.add(out)
-                        while (shellLines.size > 50) shellLines.removeAt(0)
-                        renderTab()
+                        if (out == "__CLEAR__") shellLines.clear()
+                        else if (out.isNotBlank()) shellLines.add(out)
+                        while (shellLines.size > 80) shellLines.removeAt(0)
+                        render()
                     }
                 }
             } else {
                 ctrl.sendCommand(CommandType.EXEC_SHELL, mapOf("cmd" to line))
-                renderTab()
-            }
-        })
-    }
-
-    private fun buildSecOps() {
-        val c = card("Cybersecurity Researcher Workbench", "Authorized defensive & diagnostic utilities (real executions).")
-        val targetIn = field("Target host / URL / IP / CIDR / JWT / text").apply { setText("anishkushwaha.co.in") }
-        val portIn = field("Port (optional, default 443)").apply { setText("443") }
-        c.addView(targetIn); gap(c, 5)
-        c.addView(portIn); gap(c, 8)
-
-        fun runSec(cmd: String) {
-            secOutput = "Running: $cmd …"
-            renderTab()
-            executor.execute {
-                val out = ctrl.shell.execute(cmd)
-                runOnUiThread {
-                    secOutput = out
-                    if (currentTab == "secops") renderTab()
-                }
+                render()
             }
         }
+        val quick = hrow()
+        listOf("uname -a", "ps", "ls /", "trash").forEach { q ->
+            quick.addView(btn(q.substringBefore(" ")) {
+                shellLines.add("[PHONE]$ $q")
+                shellLines.add(ctrl.shell.execute(q))
+                render()
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) })
+        }
+        c.addView(quick)
+    }
 
+    // ---- 2. SysMon (htop) ----
+    private fun buildSysMon() {
+        val m = ctrl.hal.readMetrics()
+        val ramPct = ((m.ramUsedMb * 100) / m.ramTotalMb.coerceAtLeast(1)).coerceIn(0, 100)
+        val dskPct = (((m.storageTotalMb - m.storageFreeMb) * 100L) / m.storageTotalMb.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
+        val c = section("SYSMON (htop)")
+        console(
+            c,
+            "${bar("MEM", ramPct)} ${m.ramUsedMb}/${m.ramTotalMb} MB\n" +
+                "${bar("DSK", dskPct)} ${m.storageFreeMb}/${m.storageTotalMb} MB free\n" +
+                "${bar("BAT", m.batteryPct.coerceAtLeast(0))}\n" +
+                "Model: ${m.deviceModel} (API ${m.androidApi})\n" +
+                "Arch : ${m.cpuAbi} x${m.cpuCores}\n" +
+                "Kern : ${m.procVersion.take(180)}\n" +
+                "Up   : ${ctrl.kernel.uptimeSec()}s (host ${m.hostUptimeSec}s)  IP: ${m.localIp}"
+        )
+        ctrl.kernel.listProcesses().forEach { p ->
+            val r = hrow().apply { background = box(surfaceBg, borderCol, 4); setPadding(dp(8), dp(7), dp(8), dp(7)) }
+            r.addView(tv("${p.pid.toString().padEnd(4)} ${p.name.padEnd(11)} ${p.ramMb}M", 11f, if (p.protected) accent else fg), LinearLayout.LayoutParams(0, -2, 1f))
+            if (p.protected) r.addView(tv("SYS", 9.5f, muted))
+            else r.addView(btn("KILL", red, surfaceBg, red) { ctrl.kernel.killProcess(p.pid, "sysmon"); render() })
+            c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        }
+        fullBtn(c, "REFRESH", primary = true) { render() }
+    }
+
+    // ---- 3. Files (Full CRUD + Search + Soft-delete to Trash) ----
+    private fun buildFiles() {
+        val c = section("FILES  //  $fmDir")
+        if (fmDir != "/") fullBtn(c, ".. parent directory") { fmDir = ctrl.kernel.vfs.normalize("$fmDir/.."); render() }
+        val newIn = input(c, "new file or folder name")
+        val mkRow = hrow()
+        mkRow.addView(btn("+ File", accent) {
+            val n = newIn.text.toString().trim()
+            if (n.isNotEmpty()) {
+                val t = ctrl.kernel.vfs.normalize("$fmDir/$n")
+                ctrl.kernel.vfs.write(t, "")
+                editorPath = t
+                openApp("editor")
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        mkRow.addView(btn("+ Folder", fg) {
+            val n = newIn.text.toString().trim()
+            if (n.isNotEmpty()) {
+                ctrl.kernel.vfs.mkdir("$fmDir/$n")
+                render()
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(mkRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        ctrl.kernel.vfs.ls(fmDir).forEach { entry ->
+            val full = ctrl.kernel.vfs.normalize(if (fmDir == "/") "/$entry" else "$fmDir/$entry")
+            val r = hrow().apply { background = box(surfaceBg, borderCol, 4); setPadding(dp(8), dp(7), dp(8), dp(7)) }
+            r.addView(tv(entry, 11.5f, if (entry.endsWith("/")) accent else fg).apply {
+                setOnClickListener {
+                    if (entry.endsWith("/")) { fmDir = full; render() }
+                    else { editorPath = full; openApp("editor") }
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (!entry.endsWith("/")) {
+                r.addView(btn("TRASH", red, surfaceBg, red) {
+                    ctrl.kernel.vfs.trash(full)
+                    render()
+                })
+            }
+            c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        }
+    }
+
+    // ---- 4. Recycle Bin / Trash ----
+    private fun buildTrash() {
+        val items = ctrl.kernel.vfs.listTrash()
+        val c = section("RECYCLE BIN  //  ${items.size} item(s)")
+        if (items.isEmpty()) console(c, "Trash is empty.\nFiles deleted from Files or `rm` appear here for recovery.")
+        else {
+            items.forEach { entry ->
+                val row = vcol().apply { background = box(surfaceBg, borderCol, 4); setPadding(dp(8), dp(8), dp(8), dp(8)) }
+                row.addView(tv(entry.originalPath, 11f, fg, true))
+                row.addView(tv("${entry.sizeBytes} bytes", 9.5f, muted))
+                gap(row, 5)
+                val actions = hrow()
+                actions.addView(btn("RESTORE", bg, accent, accent) {
+                    ctrl.kernel.vfs.restoreFromTrash(entry.id)
+                    render()
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                actions.addView(btn("DELETE FOREVER", red, surfaceBg, red) {
+                    ctrl.kernel.vfs.deleteTrashItem(entry.id)
+                    render()
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(actions)
+                c.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            }
+            fullBtn(c, "EMPTY TRASH (${items.size})", danger = true) {
+                ctrl.kernel.vfs.emptyTrash()
+                render()
+            }
+        }
+    }
+
+    // ---- 5. Gallery ----
+    private fun buildGallery() {
+        val c = section("GALLERY  //  /home/anish/Pictures")
+        fullBtn(c, "+ Import Image from Device", primary = true) {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+            startActivityForResult(intent, pickImageReq)
+        }
+        val picDir = File(filesDir, "pictures").apply { mkdirs() }
+        val images = picDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }.orEmpty()
+        if (images.isEmpty()) {
+            val bmp = Bitmap.createBitmap(480, 220, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            canvas.drawColor(Color.rgb(13, 17, 23))
+            val p = Paint().apply { isAntiAlias = true; typeface = Typeface.MONOSPACE; color = accent; textSize = 30f }
+            canvas.drawText("AnishOS Gallery", 28f, 76f, p)
+            p.color = fg; p.textSize = 18f
+            canvas.drawText("kernel: ${ctrl.hal.readMetrics().kernelRelease}", 28f, 120f, p)
+            canvas.drawText("Import photos to inspect SHA-256 & dimensions.", 28f, 158f, p)
+            c.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true })
+            gap(c, 6)
+            console(c, "No photos imported yet.")
+        } else {
+            val active = selectedGalleryFile?.takeIf { it.exists() } ?: images.first()
+            val bmp = BitmapFactory.decodeFile(active.absolutePath)
+            if (bmp != null) {
+                c.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true })
+                gap(c, 6)
+                val sha = MessageDigest.getInstance("SHA-256").digest(active.readBytes()).joinToString("") { "%02x".format(it) }.take(24)
+                console(c, "File: ${active.name}\nDims: ${bmp.width}x${bmp.height}\nSize: ${active.length() / 1024} KB\nSHA : $sha...")
+            }
+            fullBtn(c, "Delete Image", danger = true) {
+                active.delete()
+                selectedGalleryFile = null
+                render()
+            }
+            images.forEach { f ->
+                fullBtn(c, f.name) { selectedGalleryFile = f; render() }
+            }
+        }
+    }
+
+    // ---- 6. Browser (Real WebView) ----
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun buildBrowser() {
+        val c = section("BROWSER  //  Embedded WebView")
+        val urlIn = input(c, "https://...", browserUrl)
+        val web = WebView(this).apply {
+            settings.javaScriptEnabled = browserJsEnabled
+            settings.domStorageEnabled = browserJsEnabled
+            webViewClient = WebViewClient()
+            webChromeClient = WebChromeClient()
+            setBackgroundColor(panelBg)
+        }
+        val row = hrow()
+        row.addView(btn("GO", bg, accent, accent) {
+            val raw = urlIn.text.toString().trim()
+            if (raw.isNotEmpty()) {
+                browserUrl = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
+                ctrl.kernel.vfs.append("/home/anish/.history", browserUrl)
+                web.loadUrl(browserUrl)
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+        row.addView(btn("<") { if (web.canGoBack()) web.goBack() }, LinearLayout.LayoutParams(dp(44), -2).apply { rightMargin = dp(4) })
+        row.addView(btn(">") { if (web.canGoForward()) web.goForward() }, LinearLayout.LayoutParams(dp(44), -2).apply { rightMargin = dp(4) })
+        row.addView(btn(if (browserJsEnabled) "JS:ON" else "JS:OFF") { browserJsEnabled = !browserJsEnabled; render() }, LinearLayout.LayoutParams(dp(64), -2))
+        c.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        fullBtn(c, "Send URL to VulnAudit") { vulnTarget = urlIn.text.toString(); openApp("vulnaudit") }
+        c.addView(web, LinearLayout.LayoutParams(-1, dp(380)).apply { bottomMargin = dp(8) })
+        web.loadUrl(browserUrl)
+
+        val bm = ctrl.kernel.vfs.read("/home/anish/.bookmarks").getOrNull().orEmpty()
+        bm.lines().filter { it.contains("|") }.forEach { line ->
+            val (name, url) = line.split("|", limit = 2)
+            fullBtn(c, "Bookmark: $name") { browserUrl = url; render() }
+        }
+    }
+
+    // ---- 7. Text & Script Editor (nano) ----
+    private fun buildEditor() {
+        val c = section("EDITOR (nano)  //  $editorPath")
+        val content = ctrl.kernel.vfs.read(editorPath).getOrElse { "" }
+        val edit = EditText(this).apply {
+            setText(content)
+            setTextColor(fg)
+            textSize = 11.5f
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.TOP
+            minLines = 10
+            background = box(Color.rgb(8, 11, 16), borderCol, 4)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        c.addView(edit, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        fullBtn(c, "SAVE FILE", primary = true) {
+            ctrl.kernel.vfs.write(editorPath, edit.text.toString())
+                .onSuccess { ctrl.logIpc("Saved $editorPath"); render() }
+                .onFailure { ctrl.logIpc("Save error: ${it.message}") }
+        }
+        if (editorPath.endsWith(".sh")) fullBtn(c, "RUN AS SHELL SCRIPT") {
+            shellLines.add("[PHONE]$ sh $editorPath")
+            shellLines.add(ctrl.shell.execute("sh $editorPath"))
+            openApp("terminal")
+        }
+        fullBtn(c, "Back to Files") { openApp("files") }
+    }
+
+    // ---- 8. Notes ----
+    private fun buildNotes() {
+        val c = section("NOTES  //  /home/anish/Notes")
+        val titleIn = input(c, "note title")
+        fullBtn(c, "+ Create Note", primary = true) {
+            val t = titleIn.text.toString().trim().ifEmpty { "note_${System.currentTimeMillis() % 999}" }
+            editorPath = "/home/anish/Notes/${t.removeSuffix(".md")}.md"
+            ctrl.kernel.vfs.write(editorPath, "# $t\n")
+            openApp("editor")
+        }
+        ctrl.kernel.vfs.ls("/home/anish/Notes").forEach { f ->
+            fullBtn(c, f) { editorPath = "/home/anish/Notes/$f"; openApp("editor") }
+        }
+    }
+
+    // ---- 9. Programmer Calc ----
+    private fun buildCalc() {
+        val c = section("CALC (bc)  //  DEC / HEX / BIN")
+        val exprIn = input(c, "e.g. (0xFF * 4) + 2 or 0b1010 * 3", calcExpr)
+        fullBtn(c, "EVALUATE", primary = true) {
+            calcExpr = exprIn.text.toString()
+            calcOut = CalcEngine.evaluate(calcExpr).fold({ CalcEngine.formatProgrammer(it) }, { "error: ${it.message}" })
+            render()
+        }
+        console(c, calcOut)
+    }
+
+    // ---- 10. Clock / Focus ----
+    private fun buildClock() {
+        val c = section("CLOCK / FOCUS TIMER")
+        val now = SimpleDateFormat("yyyy-MM-dd  HH:mm:ss", Locale.ROOT).format(Date())
+        val fm = "%02d:%02d".format(Locale.ROOT, focusSec / 60, focusSec % 60)
+        console(c, "SYSTEM: $now\nFOCUS : $fm (${if (focusRunning) "RUNNING" else "IDLE"})")
+        fullBtn(c, if (focusRunning) "PAUSE" else "START 25 MIN", primary = true) {
+            if (focusRunning) { focusTimer?.cancel(); focusRunning = false }
+            else {
+                focusRunning = true
+                focusTimer = object : CountDownTimer(focusSec * 1000L, 1000L) {
+                    override fun onTick(ms: Long) { focusSec = ms / 1000L; if (currentApp == "clock") render() }
+                    override fun onFinish() { focusRunning = false; focusSec = 0; ctrl.hal.vibrateHaptic("ALERT"); if (currentApp == "clock") render() }
+                }.start()
+            }
+            render()
+        }
+        fullBtn(c, "RESET 25m") { focusTimer?.cancel(); focusRunning = false; focusSec = 25 * 60L; render() }
+    }
+
+    // ---- 11. NetProbe (Standalone Authorized Discovery App) ----
+    private fun buildNetProbe() {
+        val c = section("NETPROBE 2.0  //  Authorized TCP Service Discovery")
+        val hostIn = input(c, "Target hostname or IP", netHost)
+        val portIn = input(c, "Ports: common | 22,80,443 | 80-90 (max 64)", netPorts)
+        val authCb = CheckBox(this).apply {
+            text = "Target is owned or explicitly authorized"
+            isChecked = netAuthorized
+            setTextColor(muted)
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setOnCheckedChangeListener { _, checked -> netAuthorized = checked }
+        }
+        c.addView(authCb, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        fullBtn(c, "RUN NETPROBE", primary = true) {
+            if (!netAuthorized) { netOutput = "Confirm authorization checkbox first."; render(); return@fullBtn }
+            netHost = hostIn.text.toString().trim()
+            netPorts = portIn.text.toString().trim()
+            netOutput = "Probing $netHost ($netPorts)…"
+            render()
+            executor.execute {
+                val res = NetProbeEngine.probeHost(netHost, netPorts)
+                ctrl.kernel.audit.record("netprobe", "probe", netHost)
+                runOnUiThread { netOutput = res; if (currentApp == "netprobe") render() }
+            }
+        }
+        fullBtn(c, "DNS RESOLVE") {
+            netHost = hostIn.text.toString().trim()
+            executor.execute {
+                val res = NetDiagnostics.resolveDns(netHost)
+                runOnUiThread { netOutput = res; if (currentApp == "netprobe") render() }
+            }
+        }
+        console(c, netOutput)
+        fullBtn(c, "Send Summary to Watch") {
+            ctrl.sendCommand(CommandType.PUSH_ALERT, mapOf("level" to "SEC", "msg" to netOutput.lines().firstOrNull().orEmpty().take(44)))
+        }
+    }
+
+    // ---- 12. VulnAudit (Standalone Defensive Config & Posture Scanner) ----
+    private fun buildVulnAudit() {
+        val c = section("VULNAUDIT 2.0  //  Defensive Misconfig & Posture Scanner")
+        val targetIn = input(c, "Authorized URL or host", vulnTarget)
+        fullBtn(c, "SCAN REMOTE CONFIG (HEADERS / TLS / REDIRECT)", primary = true) {
+            vulnTarget = targetIn.text.toString().trim()
+            vulnOutput = "Auditing $vulnTarget…"
+            render()
+            executor.execute {
+                val res = VulnAuditEngine.auditRemote(vulnTarget)
+                ctrl.kernel.audit.record("vulnaudit", "audit.remote", vulnTarget)
+                runOnUiThread { vulnOutput = res; if (currentApp == "vulnaudit") render() }
+            }
+        }
+        fullBtn(c, "AUDIT THIS PHONE HOST POSTURE") {
+            val vr = ctrl.kernel.audit.verify()
+            val dbg = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            vulnOutput = VulnAuditEngine.auditLocalHost(
+                LocalPostureInput(
+                    androidApi = Build.VERSION.SDK_INT,
+                    securityPatch = Build.VERSION.SECURITY_PATCH,
+                    debuggable = dbg,
+                    deviceLocked = ctrl.kernel.locked,
+                    hmacArmed = ctrl.hasSecret(),
+                    auditValid = vr.valid,
+                    auditEntries = vr.entries,
+                    localIp = ctrl.hal.readMetrics().localIp
+                )
+            )
+            render()
+        }
+        console(c, vulnOutput)
+    }
+
+    // ---- 13. CryptoLab ----
+    private fun buildCryptoLab() {
+        val c = section("CRYPTOLAB  //  Offline Security Toolkit")
+        val dataIn = input(c, "Input text, Base64, Hex, JWT, or Base32 TOTP secret")
         val r1 = hrow()
-        r1.addView(ghostBtn("HTTP Headers") { runSec("sec headers ${targetIn.text}") }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        r1.addView(ghostBtn("TLS Cert") { runSec("sec tls ${targetIn.text} ${portIn.text.ifBlank { "443" }}") }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(r1); gap(c, 5)
+        r1.addView(btn("SHA-256", accent) { cryptoOutput = CryptoToolkit.hash("sha256", dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+        r1.addView(btn("SHA-512") { cryptoOutput = CryptoToolkit.hash("sha512", dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+        r1.addView(btn("MD5") { cryptoOutput = CryptoToolkit.hash("md5", dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(r1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
 
         val r2 = hrow()
-        r2.addView(ghostBtn("DNS") { runSec("sec dns ${targetIn.text}") }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        r2.addView(ghostBtn("TCP Check") { runSec("sec tcp ${targetIn.text} ${portIn.text.ifBlank { "443" }}") }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(r2); gap(c, 5)
+        r2.addView(btn("B64 ENC") { cryptoOutput = CryptoToolkit.b64Encode(dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+        r2.addView(btn("B64 DEC") { cryptoOutput = runCatching { CryptoToolkit.b64Decode(dataIn.text.toString()) }.getOrElse { it.message.orEmpty() }; render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+        r2.addView(btn("HEX ENC") { cryptoOutput = CryptoToolkit.hexEncode(dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(r2, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
 
         val r3 = hrow()
-        r3.addView(ghostBtn("SHA-256") { runSec("sec hash sha256 \"${targetIn.text}\"") }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
-        r3.addView(ghostBtn("CIDR") { runSec("sec cidr ${targetIn.text}") }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
-        r3.addView(ghostBtn("JWT") { runSec("sec jwt ${targetIn.text}") }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(r3); gap(c, 5)
-
-        val r4 = hrow()
-        r4.addView(ghostBtn("PW Entropy") { runSec("sec pw \"${targetIn.text}\"") }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
-        r4.addView(ghostBtn("Audit Verify") { runSec("audit verify") }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
-        r4.addView(ghostBtn("OWASP Ref") { runSec("sec ref owasp") }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(r4); gap(c, 8)
-
-        val outView = tv(secOutput, 10.5f, white, mono = true).apply {
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = box(Color.rgb(4, 8, 14), border, 10)
-            setTextIsSelectable(true)
-        }
-        c.addView(outView); gap(c, 6)
-        c.addView(primaryBtn("Push Summary to Watch Alert") {
-            ctrl.sendCommand(CommandType.PUSH_ALERT, mapOf("level" to "SEC", "msg" to secOutput.lines().firstOrNull().orEmpty().take(48)))
-        })
+        r3.addView(btn("JWT") { cryptoOutput = CryptoToolkit.inspectJwt(dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+        r3.addView(btn("ENTROPY") { cryptoOutput = CryptoToolkit.estimateEntropy(dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+        r3.addView(btn("TOTP") {
+            cryptoOutput = runCatching {
+                val (code, rem) = CryptoToolkit.generateTotp(dataIn.text.toString())
+                "TOTP: $code (expires in ${rem}s)"
+            }.getOrElse { it.message.orEmpty() }
+            render()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(r3, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        console(c, cryptoOutput)
     }
 
-    private fun buildIpc() {
-        val c = card("Signed IPC & Syscall Stream", "HMAC-SHA256 Watch ↔ Mother Phone frames")
-        if (ctrl.ipcLogs.isEmpty()) c.addView(tv("No IPC frames captured yet.", 11f, muted, mono = true))
-        else ctrl.ipcLogs.forEach { line ->
-            c.addView(tv(line, 10f, white, mono = true), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
-        }
-        gap(c, 6)
-        c.addView(ghostBtn("Clear Log") { ctrl.ipcLogs.clear(); renderTab() })
+    // ---- 14. AuditLog ----
+    private fun buildAuditLog() {
+        val vr = ctrl.kernel.audit.verify()
+        val c = section("AUDITLOG (auditd)  //  SHA-256 Hash Chain")
+        console(
+            c,
+            "INTEGRITY : ${if (vr.valid) "VERIFIED INTACT" else "TAMPER DETECTED"}\n" +
+                "ENTRIES   : ${vr.entries}\n" +
+                "HEAD HASH : ${vr.headHash}\n\n" +
+                ctrl.kernel.audit.recent(14).joinToString("\n")
+        )
+        fullBtn(c, "RE-VERIFY CHAIN", primary = true) { render() }
     }
 
-    private fun buildAuth() {
+    // ---- 15. WatchCtrl (Mother Phone Master Hypervisor) ----
+    private fun buildWatchCtrl() {
         val prefs = getSharedPreferences(PhoneDataLayerService.PREFS, MODE_PRIVATE)
         val pending = prefs.getBoolean(PhoneDataLayerService.KEY_PENDING, false)
         val linked = prefs.getBoolean(PhoneDataLayerService.KEY_LINKED, false)
+        val tel = ctrl.latestTelemetry
 
-        val pairCard = card("Watch Pairing & HMAC Key Exchange")
-        pairCard.addView(
-            tv(
-                when {
-                    linked -> "STATUS: LINKED\nHMAC-SHA256 Key: ${if (ctrl.hasSecret()) "ARMED" else "MISSING — RE-PAIR"}"
-                    pending -> "STATUS: PENDING WATCH REQUEST\nTap Accept to exchange a fresh 256-bit HMAC key."
-                    else -> "STATUS: NOT LINKED\nOpen AnishOS on your watch → Phone Link → Request Link."
-                },
-                11.5f, if (linked) green else cyan, mono = true
+        val c = section("WATCHCTRL  //  Mother Phone Hypervisor")
+        val tabs = hrow()
+        listOf("twin" to "Twin", "ota" to "OTA", "pair" to "Pair", "ipc" to "IPC").forEach { (id, lbl) ->
+            tabs.addView(
+                btn(lbl, if (watchTab == id) bg else fg, if (watchTab == id) accent else surfaceBg, if (watchTab == id) accent else borderCol) { watchTab = id; render() },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) }
             )
-        )
-        gap(pairCard, 8)
-        if (pending) pairCard.addView(primaryBtn("Accept Watch & Arm HMAC") { acceptRequest() })
-        if (linked) pairCard.addView(ghostBtn("Revoke Watch Link", red, red) { revokeLink() })
+        }
+        c.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
-        val acctCard = card("Supabase Cloud Account", authStatus)
-        val emailIn = field("Email").apply { if (cachedSessionEmail.isNotBlank()) setText(cachedSessionEmail) }
-        val passIn = field("Password", password = true)
-        acctCard.addView(emailIn); gap(acctCard, 5)
-        acctCard.addView(passIn); gap(acctCard, 8)
-        val ar = hrow()
-        ar.addView(primaryBtn("Sign In") {
-            executor.execute {
-                try {
-                    val s = auth.signIn(emailIn.text.toString().trim(), passIn.text.toString())
-                    runOnUiThread { authStatus = "Signed in: ${s.email}"; renderTab() }
-                } catch (e: Exception) {
-                    runOnUiThread { authStatus = "Error: ${e.message}"; renderTab() }
+        when (watchTab) {
+            "twin" -> {
+                console(
+                    c,
+                    if (tel != null) {
+                        "BAT ${tel.batteryPct}%  VIEW ${tel.activeView}  RL ${tel.runLevel.label}\n" +
+                            "RAM ${tel.ramUsedMb}/${tel.ramTotalMb}MB  PIDs ${tel.processCount}  PKGs ${tel.installedPkgCount}\n" +
+                            "KERN ${tel.hostKernelRelease}  IP ${tel.localIp}\n" +
+                            "AUDIT ${tel.auditHeadHash}"
+                    } else "Link status: ${if (linked) "PAIRED" else "UNPAIRED"}\nLast: ${ctrl.lastAckLog}"
+                )
+                fullBtn(c, "PULL TELEMETRY", primary = true) { ctrl.sendCommand(CommandType.REQUEST_TELEMETRY) }
+                val r = hrow()
+                r.addView(btn("PING") { ctrl.sendCommand(CommandType.PING_HAPTIC) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+                r.addView(btn("LOCK") { ctrl.sendCommand(CommandType.LOCK_WATCH) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+                r.addView(btn("UNLOCK") { ctrl.sendCommand(CommandType.UNLOCK_WATCH) }, LinearLayout.LayoutParams(0, -2, 1f))
+                c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+                val alertIn = input(c, "Alert message", "Check complete")
+                fullBtn(c, "PUSH ALERT TO WATCH") {
+                    ctrl.sendCommand(CommandType.PUSH_ALERT, mapOf("level" to "SEC", "msg" to alertIn.text.toString()))
+                }
+                val fileIn = input(c, "Push note -> /vault/note.txt", "Sync from Mother Phone")
+                fullBtn(c, "PUSH FILE -> WATCH /vault") {
+                    ctrl.sendCommand(CommandType.WRITE_VFS, mapOf("path" to "/vault/from_phone.txt", "content" to fileIn.text.toString()))
+                }
+                fullBtn(c, "PANIC LOCKDOWN WATCH", danger = true) { ctrl.sendCommand(CommandType.PANIC_LOCKDOWN) }
+            }
+            "ota" -> {
+                ctrl.catalog.forEach { pkg ->
+                    fullBtn(c, "Deploy ${pkg.name} v${pkg.version}") {
+                        ctrl.sendCommand(CommandType.INSTALL_PKG, mapOf("manifest" to pkg.encode()))
+                    }
                 }
             }
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        ar.addView(ghostBtn("Sign Out") {
-            executor.execute { auth.signOut(); runOnUiThread { authStatus = "Signed out"; cachedSessionEmail = ""; renderTab() } }
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        acctCard.addView(ar)
+            "pair" -> {
+                console(c, "Linked: $linked | Pending: $pending | HMAC: ${if (ctrl.hasSecret()) "ARMED" else "NONE"}")
+                if (pending) fullBtn(c, "ACCEPT WATCH & ARM HMAC", primary = true) { acceptWatch() }
+                if (linked) fullBtn(c, "REVOKE WATCH LINK", danger = true) { revokeWatch() }
+            }
+            "ipc" -> {
+                console(c, ctrl.ipcLogs.take(20).joinToString("\n").ifBlank { "No IPC traffic yet." })
+                fullBtn(c, "CLEAR LOG") { ctrl.ipcLogs.clear(); render() }
+            }
+        }
     }
 
-    private fun acceptRequest() {
+    private fun acceptWatch() {
         val prefs = getSharedPreferences(PhoneDataLayerService.PREFS, MODE_PRIVATE)
         val nodeId = prefs.getString(PhoneDataLayerService.KEY_PENDING_NODE, null) ?: return
-        val secretB64 = ctrl.generateAndStoreSecret()
+        val secret = ctrl.generateAndStoreSecret()
         Wearable.getMessageClient(this)
-            .sendMessage(nodeId, PhoneDataLayerService.LINK_ACCEPTED_PATH, secretB64.toByteArray(Charsets.UTF_8))
+            .sendMessage(nodeId, PhoneDataLayerService.LINK_ACCEPTED_PATH, secret.toByteArray(Charsets.UTF_8))
             .addOnSuccessListener {
-                prefs.edit()
-                    .putString(PhoneDataLayerService.KEY_LINKED_NODE, nodeId)
-                    .putBoolean(PhoneDataLayerService.KEY_LINKED, true)
-                    .putBoolean(PhoneDataLayerService.KEY_PENDING, false)
-                    .apply()
-                ctrl.logIpc("SEC: Sent HMAC key & accepted node $nodeId")
-                sessionStore.load()?.let { session ->
-                    executor.execute { runCatching { auth.registerPendingWatch(session, "AnishOS Watch", "Wear OS") } }
-                }
-                renderTab()
+                prefs.edit().putString(PhoneDataLayerService.KEY_LINKED_NODE, nodeId).putBoolean(PhoneDataLayerService.KEY_LINKED, true).putBoolean(PhoneDataLayerService.KEY_PENDING, false).apply()
+                sessionStore.load()?.let { s -> executor.execute { runCatching { auth.registerPendingWatch(s, "AnishOS Watch", "Wear OS") } } }
+                render()
             }
     }
 
-    private fun revokeLink() {
+    private fun revokeWatch() {
         val prefs = getSharedPreferences(PhoneDataLayerService.PREFS, MODE_PRIVATE)
-        val nodeId = prefs.getString(PhoneDataLayerService.KEY_LINKED_NODE, null)
-        if (!nodeId.isNullOrBlank()) {
-            Wearable.getMessageClient(this).sendMessage(nodeId, PhoneDataLayerService.LINK_REVOKED_PATH, byteArrayOf())
+        prefs.getString(PhoneDataLayerService.KEY_LINKED_NODE, null)?.let {
+            Wearable.getMessageClient(this).sendMessage(it, PhoneDataLayerService.LINK_REVOKED_PATH, byteArrayOf())
         }
         prefs.edit().remove(PhoneDataLayerService.KEY_LINKED_NODE).putBoolean(PhoneDataLayerService.KEY_LINKED, false).putBoolean(PhoneDataLayerService.KEY_PENDING, false).apply()
         ctrl.clearSecret()
-        renderTab()
+        render()
+    }
+
+    // ---- 16. Packages ----
+    private fun buildPackages() {
+        val c = section("PACKAGES (apkg)  //  ${ctrl.kernel.listPackages().size} installed")
+        ctrl.kernel.listPackages().forEach { p ->
+            console(c, "${p.id.padEnd(10)} v${p.version}  [${p.category}]\n${p.description}")
+        }
+    }
+
+    // ---- 17. Settings & Supabase Auth ----
+    private fun buildSettings() {
+        val t = section("APPEARANCE  //  Linux TTY Themes")
+        OsTheme.entries.forEach { th ->
+            fullBtn(t, "${th.displayName} (${th.id})") {
+                ctrl.kernel.setTheme(th, "phone")
+                ctrl.sendCommand(CommandType.SET_THEME, mapOf("theme" to th.id))
+                render()
+            }
+        }
+        val s = section("ACCOUNT & SECURITY")
+        console(s, "Owner: ${AnishProtocol.OWNER_NAME}\nOrg  : ${AnishProtocol.ORG_NAME}\nAuth : $authStatus")
+        val em = input(s, "Email", cachedEmail)
+        val pw = input(s, "Password", "", password = true)
+        fullBtn(s, "SIGN IN (SUPABASE)", primary = true) {
+            executor.execute {
+                try {
+                    val ses = auth.signIn(em.text.toString().trim(), pw.text.toString())
+                    runOnUiThread { authStatus = "Signed in: ${ses.email}"; render() }
+                } catch (e: Exception) {
+                    runOnUiThread { authStatus = "Error: ${e.message}"; render() }
+                }
+            }
+        }
+        fullBtn(s, "SIGN OUT") {
+            executor.execute { auth.signOut(); runOnUiThread { cachedEmail = ""; authStatus = "Signed out"; render() } }
+        }
     }
 }

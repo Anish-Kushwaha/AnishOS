@@ -37,15 +37,15 @@ object AnishProtocol {
 }
 
 enum class OsTheme(val id: String, val displayName: String, val accentHex: String, val glowHex: String) {
-    CYBER_CYAN("cyan", "Cyber Cyan", "#00B7FF", "#41E0FF"),
-    MATRIX_GREEN("green", "Matrix Green", "#22E58B", "#6EF7B5"),
-    AMBER_OPS("amber", "Amber Ops", "#F59E0B", "#FBBF24"),
-    STEALTH_RED("red", "Stealth Red", "#EF4444", "#F87171"),
-    GHOST_MONO("mono", "Ghost Mono", "#E2E8F0", "#FFFFFF");
+    TTY_GREEN("tty", "TTY Green", "#3FB950", "#56D364"),
+    ARCH_MONO("mono", "Arch Mono", "#E6EDF3", "#FFFFFF"),
+    AMBER_CRT("amber", "Amber CRT", "#D29922", "#E3B341"),
+    NORD_SLATE("nord", "Nord Slate", "#88C0D0", "#A3D3E2"),
+    STEALTH_RED("red", "Stealth Red", "#F85149", "#FF7B72");
 
     companion object {
         fun fromId(id: String?): OsTheme =
-            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: CYBER_CYAN
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: TTY_GREEN
     }
 }
 
