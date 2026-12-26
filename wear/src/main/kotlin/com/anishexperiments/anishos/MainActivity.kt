@@ -518,16 +518,16 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
         val col = page("trash (${items.size})")
         if (items.isEmpty()) termBox(col, "Recycle Bin is empty.\nDeleted files move here first.")
         else {
-            items.forEach { it ->
-                termBox(col, "${it.originalPath}\n${it.sizeBytes}B")
+            items.forEach { entry ->
+                termBox(col, "${entry.originalPath}\n${entry.sizeBytes}B")
                 val r = hrow()
                 r.addView(tv("RESTORE", 7.4f, accent, true).apply {
                     gravity = Gravity.CENTER; background = box(surfaceBg, accent, 4); setPadding(dp(6), dp(4), dp(6), dp(4))
-                    setOnClickListener { engine.kernel.vfs.restoreFromTrash(it.id); engine.persistVfs(); render() }
+                    setOnClickListener { engine.kernel.vfs.restoreFromTrash(entry.id); engine.persistVfs(); render() }
                 }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) })
                 r.addView(tv("PURGE", 7.4f, red, true).apply {
                     gravity = Gravity.CENTER; background = box(surfaceBg, red, 4); setPadding(dp(6), dp(4), dp(6), dp(4))
-                    setOnClickListener { engine.kernel.vfs.deleteTrashItem(it.id); engine.persistVfs(); render() }
+                    setOnClickListener { engine.kernel.vfs.deleteTrashItem(entry.id); engine.persistVfs(); render() }
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 col.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
             }
