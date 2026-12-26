@@ -60,17 +60,19 @@ class WatchSecureVault(context: Context) {
         prefs.edit().putString(name, Base64.encodeToString(packed, Base64.NO_WRAP)).apply()
     }
 
-    fun getSecret(name: String): String? = try {
-        val encoded = prefs.getString(name, null) ?: return null
-        val packed = Base64.decode(encoded, Base64.NO_WRAP)
-        if (packed.size <= 12) return null
-        val iv = packed.copyOfRange(0, 12)
-        val ct = packed.copyOfRange(12, packed.size)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
-        String(cipher.doFinal(ct), Charsets.UTF_8)
-    } catch (_: Exception) {
-        null
+    fun getSecret(name: String): String? {
+        return try {
+            val encoded = prefs.getString(name, null) ?: return null
+            val packed = Base64.decode(encoded, Base64.NO_WRAP)
+            if (packed.size <= 12) return null
+            val iv = packed.copyOfRange(0, 12)
+            val ct = packed.copyOfRange(12, packed.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun remove(name: String) {
@@ -178,18 +180,20 @@ class AndroidWatchHal(
         null
     }
 
-    private fun localIpv4(): String = try {
-        val ifaces = NetworkInterface.getNetworkInterfaces() ?: return "offline"
-        for (iface in java.util.Collections.list(ifaces)) {
-            if (!iface.isUp || iface.isLoopback) continue
-            for (addr in java.util.Collections.list(iface.inetAddresses)) {
-                if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                    return addr.hostAddress ?: "offline"
+    private fun localIpv4(): String {
+        return try {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return "offline"
+            for (iface in java.util.Collections.list(ifaces)) {
+                if (!iface.isUp || iface.isLoopback) continue
+                for (addr in java.util.Collections.list(iface.inetAddresses)) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        return addr.hostAddress ?: "offline"
+                    }
                 }
             }
+            "offline"
+        } catch (_: Exception) {
+            "offline"
         }
-        "offline"
-    } catch (_: Exception) {
-        "offline"
     }
 }
