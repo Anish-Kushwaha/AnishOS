@@ -1,6 +1,6 @@
-# AnishOS v2.0 (`AEGIS` · Linux TTY Edition)
+# AnishOS v2.1 (`AEGIS` · Kali-Dark Desktop Edition)
 
-**AnishOS** is a dual-device, Android-Linux-backed **Guest Operating System** with a classic dark **Linux TTY / `htop`** interface (zero neon-blue clutter), shipping standalone native OS applications across both **Wear OS** (`wear/`) and **Android Mother Phone** (`phone/`).
+**AnishOS** is a dual-device, Android-Linux-backed **Guest Operating System** styled after the minimalist **Kali Linux (Kali-Dark Xfce)** desktop — clean sans-serif chrome, matte slate cards, subtle geometric wallpaper, flat vector app icons, smooth progress bars, and an optional **Minimal Light** theme — shipping standalone native OS applications across both **Wear OS** (`wear/`) and **Android Mother Phone** (`phone/`).
 
 ## Built-in Native Applications (Standalone `.aapp` Modules)
 

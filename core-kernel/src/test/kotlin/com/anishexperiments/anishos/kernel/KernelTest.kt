@@ -43,7 +43,7 @@ class KernelTest {
         kernel.boot()
         assertEquals(6, kernel.listProcesses().size)
         assertTrue(kernel.listPackages().size >= 16)
-        assertEquals(OsTheme.TTY_GREEN, kernel.theme)
+        assertEquals(OsTheme.KALI_DARK, kernel.theme)
         assertTrue(kernel.vfs.read("/etc/os-release").getOrThrow().contains("AnishOS"))
 
         // Soft delete -> Trash -> Restore -> Empty

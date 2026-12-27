@@ -8,11 +8,10 @@ import android.graphics.RectF
 import android.view.View
 
 /**
- * Minimal, razor-sharp Linux monitor bezel ring for round Wear OS displays.
- * Replaces neon-blue glow with a clean hairline track and TTY-accent battery arc.
+ * Minimalist Kali-Dark hairline bezel ring for round Wear OS displays.
  */
 class HudRingView(context: Context) : View(context) {
-    var accentColor: Int = Color.parseColor("#3FB950")
+    var accentColor: Int = Color.parseColor("#367BF0")
         set(value) { field = value; invalidate() }
     var batteryPct: Int = 80
         set(value) { field = value.coerceIn(0, 100); invalidate() }
@@ -23,11 +22,11 @@ class HudRingView(context: Context) : View(context) {
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.BUTT
+        strokeCap = Paint.Cap.ROUND
     }
     private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeCap = Paint.Cap.BUTT
+        strokeCap = Paint.Cap.ROUND
     }
     private val rect = RectF()
 
@@ -35,19 +34,18 @@ class HudRingView(context: Context) : View(context) {
         super.onDraw(canvas)
         val size = minOf(width, height).toFloat()
         if (size <= 0f) return
-        val cx = width / 2f
-        val cy = height / 2f
+        val cx = width / 2f; val cy = height / 2f
         val d = resources.displayMetrics.density
         val stroke = 2.5f * d
         val r = (size / 2f) - stroke - (1.5f * d)
 
         trackPaint.strokeWidth = stroke
-        trackPaint.color = Color.argb(40, 230, 237, 243)
+        trackPaint.color = Color.argb(34, 236, 239, 244)
         rect.set(cx - r, cy - r, cx + r, cy + r)
         canvas.drawOval(rect, trackPaint)
 
         arcPaint.strokeWidth = stroke
-        arcPaint.color = if (aodDim) Color.argb(70, 230, 237, 243) else accentColor
+        arcPaint.color = if (aodDim) Color.argb(68, 236, 239, 244) else accentColor
         canvas.drawArc(rect, -90f, (batteryPct / 100f) * 360f, false, arcPaint)
     }
 }

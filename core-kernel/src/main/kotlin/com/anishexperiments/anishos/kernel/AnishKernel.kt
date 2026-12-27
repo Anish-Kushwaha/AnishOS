@@ -76,7 +76,7 @@ class AnishKernel(
 
     @Volatile var runLevel: RunLevel = RunLevel.BOOT
         private set
-    @Volatile var theme: OsTheme = OsTheme.TTY_GREEN
+    @Volatile var theme: OsTheme = OsTheme.KALI_DARK
         private set
     @Volatile var locked: Boolean = false
         private set
