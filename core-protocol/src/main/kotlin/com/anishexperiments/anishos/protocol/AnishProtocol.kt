@@ -37,15 +37,15 @@ object AnishProtocol {
 }
 
 enum class OsTheme(val id: String, val displayName: String, val accentHex: String, val glowHex: String) {
-    KALI_DARK("kali", "Kali Dark", "#367BF0", "#5C98FF"),
-    KALI_LIGHT("light", "Minimal Light", "#2F6FED", "#1D4ED8"),
-    KALI_PURPLE("purple", "Kali Purple", "#9C59D1", "#B77CE8"),
+    SOVEREIGN_TEAL("sovereign", "Sovereign Teal", "#5EF2E8", "#8AFBF3"),
+    MINIMAL_LIGHT("light", "Minimal Light", "#0F766E", "#14B8A6"),
+    KALI_BLUE("kali", "Kali Slate", "#367BF0", "#5C98FF"),
     GRAPHITE_MONO("mono", "Graphite Mono", "#CBD5E1", "#F1F5F9"),
     CRIMSON("crimson", "Crimson", "#E05252", "#F06E6E");
 
     companion object {
         fun fromId(id: String?): OsTheme =
-            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: KALI_DARK
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: SOVEREIGN_TEAL
     }
 }
 

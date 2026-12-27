@@ -83,14 +83,16 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
     private val hideToast = Runnable { toastBar.visibility = View.GONE }
 
     private val engine get() = WatchOsEngine
-    private val isLight get() = engine.kernel.theme == OsTheme.KALI_LIGHT
-    private val bg get() = if (isLight) Color.parseColor("#F4F6F9") else Color.BLACK
-    private val cardBg get() = if (isLight) Color.WHITE else Color.parseColor("#181B22")
-    private val surfaceBg get() = if (isLight) Color.parseColor("#E9EDF3") else Color.parseColor("#22262F")
-    private val borderCol get() = if (isLight) Color.parseColor("#D5DCE6") else Color.parseColor("#2E3440")
-    private val fg get() = if (isLight) Color.parseColor("#1A1E26") else Color.parseColor("#ECEFF4")
-    private val muted get() = if (isLight) Color.parseColor("#606B7D") else Color.parseColor("#8E97A6")
+    private val isLight get() = engine.kernel.theme == OsTheme.MINIMAL_LIGHT
+    private val bg get() = if (isLight) Color.parseColor("#F1F5F8") else Color.BLACK
+    private val cardBg get() = if (isLight) Color.WHITE else Color.parseColor("#12181F")
+    private val surfaceBg get() = if (isLight) Color.parseColor("#E6EEF2") else Color.parseColor("#182028")
+    private val borderCol get() = if (isLight) Color.parseColor("#CFD9DF") else Color.parseColor("#26353D")
+    private val fg get() = if (isLight) Color.parseColor("#11191E") else Color.parseColor("#EDF4F7")
+    private val muted get() = if (isLight) Color.parseColor("#5A6B75") else Color.parseColor("#8A99A4")
     private val accent get() = Color.parseColor(engine.kernel.theme.accentHex)
+    private val accentText get() = if (isLight) Color.WHITE else Color.parseColor("#081416")
+    private val accentSoft get() = Color.argb(38, Color.red(accent), Color.green(accent), Color.blue(accent))
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -268,7 +270,7 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
     private fun btn(p: LinearLayout, label: String, primary: Boolean = false, dangerBtn: Boolean = false, onClick: () -> Unit) {
         val fill = when { primary -> accent; else -> surfaceBg }
         val stroke = when { primary -> accent; dangerBtn -> danger; else -> borderCol }
-        val tc = when { primary -> Color.WHITE; dangerBtn -> danger; else -> fg }
+        val tc = when { primary -> accentText; dangerBtn -> danger; else -> fg }
         val b = tv(label, 8.8f, tc, true).apply {
             gravity = Gravity.CENTER
             background = box(fill, stroke, 16)
@@ -370,23 +372,50 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
         val m = engine.hal.readMetrics()
         val ramPct = ((m.ramUsedMb * 100) / m.ramTotalMb.coerceAtLeast(1)).coerceIn(0, 100)
         val hhmm = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())
-        val dateStr = SimpleDateFormat("EEE, dd MMM", Locale.ROOT).format(Date())
         val linked = getSharedPreferences(WearDataLayerService.PREFS, MODE_PRIVATE).getBoolean(WearDataLayerService.KEY_LINKED, false)
-        val col = page("AnishOS")
+        val mission = engine.kernel.sovereign.getDailyMission()
+        val col = page("ANISH_OS")
 
         val hero = vcol().apply {
             gravity = Gravity.CENTER
             background = box(cardBg, borderCol, 14)
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
+        val brandRow = hrow()
+        brandRow.addView(tv("A", 10f, fg, true).apply {
+            gravity = Gravity.CENTER; background = box(accentSoft, accent, 6)
+        }, LinearLayout.LayoutParams(dp(19), dp(19)).apply { rightMargin = dp(5) })
+        brandRow.addView(tv("Welcome, Anish.", 10.5f, accent, true))
+        hero.addView(brandRow)
+        gap(hero, 3)
         hero.addView(tv(hhmm, 24f, fg, true))
-        hero.addView(tv("$dateStr  ·  ${if (linked) "Phone linked" else "Standalone"}", 7.6f, muted))
-        gap(hero, 7)
+        hero.addView(tv("● Optimal  ·  ${if (linked) "Watch linked" else "Local"}", 7.2f, muted))
+        gap(hero, 6)
         gauge(hero, "BAT", m.batteryPct.coerceAtLeast(0), accent)
         gauge(hero, "RAM", ramPct, if (ramPct > 85) danger else muted)
-        col.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        col.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
 
-        col.addView(tv("Applications", 8f, muted, true))
+        val missionCard = vcol().apply {
+            background = box(cardBg, accent, 12)
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            setOnClickListener { openView("clock") }
+        }
+        missionCard.addView(tv("DAILY MISSION", 7f, accent, true))
+        missionCard.addView(tv(if (mission.isEmpty()) "No mission defined yet." else mission, 8.2f, fg, true))
+        col.addView(missionCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+
+        val goals = engine.kernel.sovereign.getGoals()
+        if (goals.isNotEmpty()) {
+            val gCard = vcol().apply { background = box(cardBg, borderCol, 12); setPadding(dp(9), dp(7), dp(9), dp(7)) }
+            gCard.addView(tv("ACTIVE GOALS", 7f, muted, true))
+            gap(gCard, 3)
+            goals.take(2).forEach { g ->
+                gauge(gCard, g.title.take(5), g.progress, accent)
+            }
+            col.addView(gCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+        }
+
+        col.addView(tv("SOVEREIGN & SYSTEM", 7.2f, muted, true))
         gap(col, 4)
         engine.kernel.listPackages().forEach { pkg ->
             val r = hrow().apply {
@@ -394,7 +423,7 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
                 setPadding(dp(7), dp(6), dp(8), dp(6))
                 setOnClickListener { openView(pkg.id) }
             }
-            r.addView(WatchIconView(this, pkg.id, if (isLight) Color.parseColor("#E3EAF6") else iconColorFor(pkg.category), if (isLight) accent else Color.parseColor("#ECEFF4")), LinearLayout.LayoutParams(dp(24), dp(24)))
+            r.addView(WatchIconView(this, pkg.id, if (isLight) Color.parseColor("#E3EAF0") else accentSoft, if (isLight) accent else accent), LinearLayout.LayoutParams(dp(22), dp(22)))
             val copy = vcol().apply { setPadding(dp(8), 0, 0, 0) }
             copy.addView(tv(pkg.name, 9f, fg, true))
             copy.addView(tv(pkg.category.lowercase().replaceFirstChar { it.uppercase() }, 6.9f, muted))
@@ -405,6 +434,8 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
         gap(col, 3)
         btn(col, "Phone Link", primary = true) { openView("phone") }
         btn(col, "Lock Watch", dangerBtn = true) { engine.kernel.lock("watch") }
+        gap(col, 4)
+        col.addView(tv("ID: 09-BX-BH", 6.8f, muted, mono = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun renderTerminal() {

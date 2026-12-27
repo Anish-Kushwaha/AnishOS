@@ -70,13 +70,14 @@ class AnishKernel(
 ) {
     val bootLogs = CopyOnWriteArrayList<String>()
     val env = ConcurrentHashMap<String, String>()
+    val sovereign: SovereignStore = SovereignStore(vfs)
     private val processes = ConcurrentHashMap<Int, ProcessEntry>()
     private val packages = ConcurrentHashMap<String, AppPackageManifest>()
     private val nextPid = AtomicInteger(100)
 
     @Volatile var runLevel: RunLevel = RunLevel.BOOT
         private set
-    @Volatile var theme: OsTheme = OsTheme.KALI_DARK
+    @Volatile var theme: OsTheme = OsTheme.SOVEREIGN_TEAL
         private set
     @Volatile var locked: Boolean = false
         private set

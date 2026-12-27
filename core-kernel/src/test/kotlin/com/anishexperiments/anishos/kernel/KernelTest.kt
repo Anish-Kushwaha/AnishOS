@@ -43,7 +43,7 @@ class KernelTest {
         kernel.boot()
         assertEquals(6, kernel.listProcesses().size)
         assertTrue(kernel.listPackages().size >= 16)
-        assertEquals(OsTheme.KALI_DARK, kernel.theme)
+        assertEquals(OsTheme.SOVEREIGN_TEAL, kernel.theme)
         assertTrue(kernel.vfs.read("/etc/os-release").getOrThrow().contains("AnishOS"))
 
         // Soft delete -> Trash -> Restore -> Empty
@@ -63,6 +63,15 @@ class KernelTest {
         assertTrue(kernel.killProcess(1).isFailure)
         assertTrue(kernel.killProcess(proc.pid).isSuccess)
         assertTrue(kernel.audit.verify().valid)
+
+        kernel.sovereign.setDailyMission("Ship ANISH_OS v2.2")
+        assertEquals("Ship ANISH_OS v2.2", kernel.sovereign.getDailyMission())
+        kernel.sovereign.addTask("Verify HMAC pairing")
+        assertTrue(kernel.sovereign.getTasks().any { it.title == "Verify HMAC pairing" })
+        kernel.sovereign.addGoal("Build Sovereign Watch", "High")
+        assertTrue(kernel.sovereign.getGoals().any { it.title == "Build Sovereign Watch" })
+        kernel.sovereign.addFinance("Domain Renewal", 12.0, "EXPENSE")
+        assertTrue(kernel.sovereign.netBalance() <= -12.0)
     }
 
     @Test

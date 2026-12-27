@@ -15,6 +15,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.CountDownTimer
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -25,6 +27,7 @@ import android.webkit.WebViewClient
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -49,30 +52,37 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * AnishOS v2.1 Mother Phone OS — Minimalist Kali Linux (Kali-Dark Xfce) Desktop UI.
- * Subtle geometric wallpaper, clean sans-serif chrome, flat vector OsIconView badges,
- * smooth BarGaugeView monitors, floating dock, real Light Mode support, and classic
- * Kali shell prompt strictly inside Terminal.
+ * AnishOS v2.2 Mother Phone OS — faithful recreation of Anish's ANISH_OS
+ * Sovereign Obsidian + Aqua-Teal (#5EF2E8) design, featuring the exact
+ * SOVEREIGN MODULES sidebar (docked on wide/landscape screens, slide-out
+ * drawer on portrait phones), Dashboard, Cockpit + Neural Audio + Knowledge Scan,
+ * all Sovereign life-OS modules, and every real Linux/SecOps app.
  */
 class PhoneMainActivity : Activity(), PhoneOsController.Observer {
+    private val warnBg = Color.parseColor("#241412")
+    private val warnBorder = Color.parseColor("#B54B3F")
+    private val warnAccent = Color.parseColor("#E06C4A")
     private val danger = Color.parseColor("#E05252")
-    private val warn = Color.parseColor("#E2A84B")
 
     private val pickImageReq = 91
+    private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var sessionStore: SecureSessionStore
     private lateinit var auth: PhoneAuthRepository
-    private lateinit var outerRoot: FrameLayout
+    private lateinit var rootFrame: FrameLayout
     private lateinit var wallpaper: KaliWallpaperView
-    private lateinit var chromeCol: LinearLayout
+    private lateinit var shellRow: LinearLayout
+    private lateinit var dockedSidebar: LinearLayout
+    private lateinit var drawerOverlay: FrameLayout
+    private lateinit var drawerPanel: LinearLayout
     private lateinit var topBar: LinearLayout
-    private lateinit var topTitle: TextView
-    private lateinit var topRight: TextView
-    private lateinit var mount: LinearLayout
-    private lateinit var dock: LinearLayout
+    private lateinit var topBrand: TextView
+    private lateinit var topStatus: TextView
+    private lateinit var contentMount: LinearLayout
     private lateinit var pageScroll: ScrollView
 
-    private var currentApp = "home"
+    private var currentScreen = "dashboard"
+    private var editingMission = false
     private var shellTarget = "PHONE"
     private var fmDir = "/home/anish"
     private var editorPath = "/home/anish/Notes/checklist.md"
@@ -81,9 +91,9 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     private var netHost = "anishkushwaha.co.in"
     private var netPorts = "common"
     private var netAuthorized = true
-    private var netOutput = "Enter an authorized target hostname or IP and run probe."
+    private var netOutput = "Enter an authorized host/IP and run probe."
     private var vulnTarget = "anishkushwaha.co.in"
-    private var vulnOutput = "Run a remote configuration audit or inspect this phone's posture."
+    private var vulnOutput = "Audit a remote target or inspect this phone's posture."
     private var cryptoOutput = "Offline SHA-256, Base64, Hex, JWT, entropy & TOTP."
     private var calcExpr = "(0xFF * 4) + 2"
     private var calcOut = CalcEngine.formatProgrammer(1022.0)
@@ -91,48 +101,69 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     private var focusSec = 25 * 60L
     private var focusRunning = false
     private var focusTimer: CountDownTimer? = null
-    private var authStatus = "Checking account…"
+    private var authStatus = "Checking session…"
     private var cachedEmail = ""
     private var watchTab = "twin"
+    private var clockTextView: TextView? = null
+    private var focusTimerLabel: TextView? = null
+    private val clockTick = object : Runnable {
+        override fun run() {
+            clockTextView?.text = SimpleDateFormat("hh:mm:ss a", Locale.ROOT).format(Date())
+            handler.postDelayed(this, 1000L)
+        }
+    }
 
     private val shellLines = ArrayList<String>().apply {
-        add("┌──(anish㉿kali-phone)-[~]")
+        add("┌──(anish㉿anish-os)-[~]")
         add("└─$ Type 'help' for commands, 'trash', 'calc', or 'sec help'.")
     }
 
     private val ctrl get() = PhoneOsController
-    private val isLight get() = ctrl.kernel.theme == OsTheme.KALI_LIGHT
+    private val isLight get() = ctrl.kernel.theme == OsTheme.MINIMAL_LIGHT
     private val accent get() = Color.parseColor(ctrl.kernel.theme.accentHex)
-    private val panelBg get() = if (isLight) Color.argb(242, 255, 255, 255) else Color.argb(232, 28, 31, 38)
-    private val cardBg get() = if (isLight) Color.WHITE else Color.parseColor("#1E222A")
-    private val surfaceBg get() = if (isLight) Color.parseColor("#EDF1F7") else Color.parseColor("#252A34")
-    private val barBg get() = if (isLight) Color.argb(240, 248, 250, 252) else Color.argb(238, 23, 26, 33)
-    private val termBg get() = if (isLight) Color.parseColor("#F8FAFC") else Color.parseColor("#101319")
-    private val borderCol get() = if (isLight) Color.parseColor("#D5DCE6") else Color.parseColor("#2E3440")
-    private val fg get() = if (isLight) Color.parseColor("#1A1E26") else Color.parseColor("#ECEFF4")
-    private val muted get() = if (isLight) Color.parseColor("#606B7D") else Color.parseColor("#8E97A6")
+    private val accentText get() = if (isLight) Color.WHITE else Color.parseColor("#081416")
+    private val accentSoft get() = Color.argb(38, Color.red(accent), Color.green(accent), Color.blue(accent))
+    private val cardBg get() = if (isLight) Color.WHITE else Color.argb(215, 18, 24, 31)
+    private val sidebarBg get() = if (isLight) Color.parseColor("#FFFFFF") else Color.parseColor("#131920")
+    private val surfaceBg get() = if (isLight) Color.parseColor("#EDF2F5") else Color.parseColor("#182028")
+    private val termBg get() = if (isLight) Color.parseColor("#F5F8FA") else Color.parseColor("#0D1217")
+    private val borderCol get() = if (isLight) Color.parseColor("#CFD9DF") else Color.parseColor("#26353D")
+    private val borderGlow get() = Color.argb(120, Color.red(accent), Color.green(accent), Color.blue(accent))
+    private val fg get() = if (isLight) Color.parseColor("#11191E") else Color.parseColor("#EDF4F7")
+    private val muted get() = if (isLight) Color.parseColor("#5A6B75") else Color.parseColor("#8A99A4")
 
-    private data class AppTile(val id: String, val label: String, val category: String)
-
-    private val appGrid = listOf(
-        AppTile("terminal", "Terminal", "SYS"),
-        AppTile("sysmon", "Monitor", "SYS"),
-        AppTile("files", "Files", "SYS"),
-        AppTile("trash", "Trash", "SYS"),
-        AppTile("gallery", "Gallery", "APP"),
-        AppTile("browser", "Browser", "APP"),
-        AppTile("editor", "Editor", "APP"),
-        AppTile("notes", "Notes", "APP"),
-        AppTile("calc", "Calc", "APP"),
-        AppTile("clock", "Clock", "APP"),
-        AppTile("netprobe", "NetProbe", "SEC"),
-        AppTile("vulnaudit", "VulnAudit", "SEC"),
-        AppTile("cryptolab", "CryptoLab", "SEC"),
-        AppTile("auditlog", "Audit Log", "SEC"),
-        AppTile("watchctrl", "Watch", "OS"),
-        AppTile("apkg", "Packages", "OS"),
-        AppTile("settings", "Settings", "OS")
+    private val sovereignNav = listOf(
+        "dashboard" to "Dashboard",
+        "cockpit" to "Cockpit",
+        "habits" to "Habits",
+        "goals" to "Goals",
+        "missions" to "Missions",
+        "projects" to "Projects",
+        "knowledge" to "Knowledge",
+        "reflections" to "Reflections",
+        "notes" to "Notes",
+        "finances" to "Finances",
+        "analytics" to "Analytics"
     )
+    private val systemNav = listOf(
+        "terminal" to "Terminal",
+        "sysmon" to "Monitor",
+        "files" to "Files",
+        "trash" to "Trash",
+        "gallery" to "Gallery",
+        "browser" to "Browser",
+        "editor" to "Editor",
+        "calc" to "Calc",
+        "netprobe" to "NetProbe",
+        "vulnaudit" to "VulnAudit",
+        "cryptolab" to "CryptoLab",
+        "auditlog" to "Audit Log",
+        "watchctrl" to "Watch",
+        "apkg" to "Packages",
+        "settings" to "Settings"
+    )
+
+    private fun isWideScreen(): Boolean = resources.configuration.screenWidthDp >= 640
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -141,16 +172,15 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         sessionStore = SecureSessionStore(this)
         auth = PhoneAuthRepository(sessionStore)
 
-        outerRoot = FrameLayout(this)
+        rootFrame = FrameLayout(this)
         wallpaper = KaliWallpaperView(this)
-        outerRoot.addView(wallpaper, FrameLayout.LayoutParams(-1, -1))
+        rootFrame.addView(wallpaper, FrameLayout.LayoutParams(-1, -1))
 
-        chromeCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val insetWrap = FrameLayout(this).apply {
             setOnApplyWindowInsetsListener { v, insets ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                    val b = insets.getInsets(WindowInsets.Type.systemBars())
+                    v.setPadding(b.left, b.top, b.right, b.bottom)
                 } else {
                     @Suppress("DEPRECATION")
                     v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
@@ -159,41 +189,72 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
             }
         }
 
-        // Minimalist Kali Xfce top bar
-        topBar = hrow().apply { setPadding(dp(16), dp(11), dp(16), dp(11)) }
-        topTitle = tv("AnishOS", 13.5f, fg, medium = true).apply {
-            setOnClickListener { openApp("home") }
+        shellRow = hrow().apply { gravity = Gravity.FILL_VERTICAL }
+        dockedSidebar = vcol().apply {
+            setBackgroundColor(sidebarBg)
+            visibility = if (isWideScreen()) View.VISIBLE else View.GONE
         }
-        topRight = tv("", 11f, muted)
-        topBar.addView(topTitle, LinearLayout.LayoutParams(0, -2, 1f))
-        topBar.addView(topRight)
-        chromeCol.addView(topBar)
+        shellRow.addView(dockedSidebar, LinearLayout.LayoutParams(dp(218), -1))
+
+        val rightCol = vcol()
+        topBar = hrow().apply {
+            setPadding(dp(14), dp(12), dp(14), dp(10))
+        }
+        val menuBtn = tv("≡", 20f, fg, medium = true).apply {
+            setPadding(dp(4), 0, dp(12), 0)
+            visibility = if (isWideScreen()) View.GONE else View.VISIBLE
+            setOnClickListener { openDrawer() }
+        }
+        topBar.addView(menuBtn)
+        val badge = tv("A", 12f, fg, medium = true).apply {
+            gravity = Gravity.CENTER
+            background = box(accentSoft, borderGlow, 8)
+            setOnClickListener { if (!isWideScreen()) openDrawer() else openScreen("dashboard") }
+        }
+        topBar.addView(badge, LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(8) })
+        topBrand = tv("ANISH_OS", 13.5f, fg, medium = true)
+        topBar.addView(topBrand, LinearLayout.LayoutParams(0, -2, 1f))
+        topStatus = tv("● Optimal", 11f, accent, medium = true)
+        topBar.addView(topStatus)
+        rightCol.addView(topBar)
+        rightCol.addView(View(this).apply { setBackgroundColor(borderCol) }, LinearLayout.LayoutParams(-1, dp(1)))
 
         pageScroll = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
-            setPadding(dp(14), dp(10), dp(14), dp(16))
+            setPadding(dp(16), dp(16), dp(16), dp(24))
         }
-        mount = vcol()
-        pageScroll.addView(mount)
-        chromeCol.addView(pageScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        contentMount = vcol()
+        pageScroll.addView(contentMount)
+        rightCol.addView(pageScroll, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // Floating minimalist bottom dock
-        dock = hrow().apply {
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+        shellRow.addView(rightCol, LinearLayout.LayoutParams(0, -1, 1f))
+        insetWrap.addView(shellRow, FrameLayout.LayoutParams(-1, -1))
+
+        // Slide-out drawer overlay for portrait phones
+        drawerOverlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(175, 4, 7, 10))
+            visibility = View.GONE
+            setOnClickListener { closeDrawer() }
         }
-        val dockWrap = FrameLayout(this).apply { setPadding(dp(14), dp(4), dp(14), dp(10)) }
-        dockWrap.addView(dock, FrameLayout.LayoutParams(-1, -2))
-        chromeCol.addView(dockWrap)
+        drawerPanel = vcol().apply {
+            setBackgroundColor(sidebarBg)
+            isClickable = true
+        }
+        drawerOverlay.addView(drawerPanel, FrameLayout.LayoutParams(dp(250), -1, Gravity.START))
+        insetWrap.addView(drawerOverlay, FrameLayout.LayoutParams(-1, -1))
 
-        outerRoot.addView(chromeCol, FrameLayout.LayoutParams(-1, -1))
-        setContentView(outerRoot)
+        rootFrame.addView(insetWrap, FrameLayout.LayoutParams(-1, -1))
+        setContentView(rootFrame)
+        handler.post(clockTick)
         refreshAuthAsync()
         render()
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(clockTick)
         focusTimer?.cancel()
+        NeuralAudioPlayer.stop()
         ctrl.removeObserver(this)
         executor.shutdown()
         super.onDestroy()
@@ -209,7 +270,7 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
                     val outFile = File(dir, "img_${System.currentTimeMillis()}.png")
                     contentResolver.openInputStream(uri)?.use { i -> FileOutputStream(outFile).use { o -> i.copyTo(o) } }
                     ctrl.kernel.audit.record("gallery", "import", outFile.name)
-                    runOnUiThread { selectedGalleryFile = outFile; if (currentApp == "gallery") render() }
+                    runOnUiThread { selectedGalleryFile = outFile; if (currentScreen == "gallery") render() }
                 }
             }
         }
@@ -217,11 +278,11 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
 
     override fun onControllerUpdate() = runOnUiThread {
         updateChrome()
-        if (currentApp == "watchctrl") render()
+        if (currentScreen == "watchctrl") render()
     }
 
     override fun onAckReceived(ack: CommandAck) = runOnUiThread {
-        if (currentApp == "terminal") {
+        if (currentScreen == "terminal") {
             shellLines.add("[watch ${if (ack.ok) "ok" else "err"}] ${ack.output}")
             while (shellLines.size > 80) shellLines.removeAt(0)
             render()
@@ -233,33 +294,42 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
             val s = auth.currentSession()
             runOnUiThread {
                 if (s != null) { cachedEmail = s.email.ifBlank { s.userId.take(8) }; authStatus = "Signed in as $cachedEmail" }
-                else { cachedEmail = ""; authStatus = "Not signed in (local pairing works offline)" }
-                if (currentApp == "settings") render()
+                else { cachedEmail = ""; authStatus = "Local mode (offline pairing active)" }
+                if (currentScreen == "settings") render()
             }
         }
     }
 
-    private fun openApp(id: String) {
-        currentApp = id
+    private fun openDrawer() {
+        buildSidebarContents(drawerPanel)
+        drawerOverlay.visibility = View.VISIBLE
+    }
+
+    private fun closeDrawer() {
+        drawerOverlay.visibility = View.GONE
+    }
+
+    private fun openScreen(id: String) {
+        currentScreen = id
+        editingMission = false
+        closeDrawer()
         if (ctrl.kernel.getPackage(id) != null) ctrl.kernel.spawnProcess(id, "ui")
         pageScroll.scrollTo(0, 0)
         render()
     }
 
+    private fun persist() = ctrl.persistVfs()
+
     private fun updateChrome() {
         wallpaper.lightMode = isLight
         wallpaper.accentColor = accent
-        topBar.setBackgroundColor(barBg)
-        dock.background = box(barBg, borderCol, 22)
-
-        val m = ctrl.hal.readMetrics()
-        val hhmm = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())
+        dockedSidebar.setBackgroundColor(sidebarBg)
+        drawerPanel.setBackgroundColor(sidebarBg)
+        topBar.setBackgroundColor(if (isLight) Color.argb(230, 255, 255, 255) else Color.argb(190, 15, 20, 25))
+        topBrand.setTextColor(fg)
+        topStatus.setTextColor(accent)
         val linked = getSharedPreferences(PhoneDataLayerService.PREFS, MODE_PRIVATE).getBoolean(PhoneDataLayerService.KEY_LINKED, false)
-        topTitle.setTextColor(fg)
-        topTitle.text = if (currentApp == "home") "AnishOS  ·  Desktop" else "‹  ${appGrid.firstOrNull { it.id == currentApp }?.label ?: currentApp}"
-        topRight.setTextColor(muted)
-        topRight.text = "${if (linked) "Watch · " else ""}${m.batteryPct}%  ·  $hhmm"
-
+        topStatus.text = if (linked) "● Optimal · Watch" else "● Optimal"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.insetsController?.setSystemBarsAppearance(
                 if (isLight) android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else 0,
@@ -268,36 +338,76 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         }
     }
 
-    private fun renderDock() {
-        dock.removeAllViews()
-        listOf(
-            "home" to "Apps",
-            "terminal" to "Terminal",
-            "files" to "Files",
-            "sysmon" to "Monitor",
-            "watchctrl" to "Watch"
-        ).forEach { (id, label) ->
-            val active = currentApp == id
-            val slot = vcol().apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(4), dp(3), dp(4), dp(2))
-                setOnClickListener { openApp(id) }
-            }
-            val iconBg = if (active) accent else if (isLight) Color.parseColor("#E3E8F0") else Color.parseColor("#252A34")
-            val iconFg = if (active) Color.WHITE else fg
-            slot.addView(OsIconView(this, id, iconBg, iconFg), LinearLayout.LayoutParams(dp(28), dp(28)))
-            gap(slot, 3)
-            slot.addView(tv(label, 9.5f, if (active) accent else muted, medium = active))
-            dock.addView(slot, LinearLayout.LayoutParams(0, -2, 1f))
+    private fun buildSidebarContents(target: LinearLayout) {
+        target.removeAllViews()
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; setPadding(dp(12), dp(16), dp(12), dp(12)) }
+        val col = vcol()
+
+        // Header emblem: A | ANISH_OS | v2.2 :: STABLE
+        val head = hrow().apply { setPadding(dp(4), 0, dp(4), dp(16)) }
+        val emblem = tv("A", 16f, fg, medium = true).apply {
+            gravity = Gravity.CENTER; background = box(accentSoft, borderGlow, 10)
+        }
+        head.addView(emblem, LinearLayout.LayoutParams(dp(38), dp(38)))
+        val titles = vcol().apply { setPadding(dp(10), 0, 0, 0) }
+        titles.addView(tv("ANISH_OS", 14.5f, fg, medium = true))
+        titles.addView(tv("v${AnishProtocol.OS_VERSION} :: STABLE", 9.5f, muted, mono = true))
+        head.addView(titles)
+        col.addView(head)
+
+        col.addView(tv("SOVEREIGN MODULES", 9.5f, muted, medium = true).apply { setPadding(dp(8), dp(2), 0, dp(6)) })
+        sovereignNav.forEach { (id, label) -> col.addView(sidebarRow(id, label)) }
+
+        gap(col, 14)
+        col.addView(tv("SYSTEM & SECOPS", 9.5f, muted, medium = true).apply { setPadding(dp(8), dp(2), 0, dp(6)) })
+        systemNav.forEach { (id, label) -> col.addView(sidebarRow(id, label)) }
+
+        scroll.addView(col)
+        target.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        target.addView(View(this).apply { setBackgroundColor(borderCol) }, LinearLayout.LayoutParams(-1, dp(1)))
+        target.addView(
+            tv("REPROGRAMMER ID: 09-BX-BH", 9f, muted, mono = true).apply { setPadding(dp(16), dp(10), dp(16), dp(14)) }
+        )
+    }
+
+    private fun sidebarRow(id: String, label: String): LinearLayout {
+        val active = currentScreen == id
+        val row = hrow().apply {
+            setPadding(dp(10), dp(9), dp(10), dp(9))
+            background = if (active) box(accentSoft, borderGlow, 18) else null
+            setOnClickListener { openScreen(id) }
+        }
+        if (active) {
+            val pill = View(this).apply { background = box(accent, accent, 3) }
+            row.addView(pill, LinearLayout.LayoutParams(dp(3), dp(15)).apply { rightMargin = dp(8) })
+        }
+        row.addView(OsIconView(this, id, Color.TRANSPARENT, if (active) accent else muted), LinearLayout.LayoutParams(dp(18), dp(18)))
+        row.addView(tv("   $label", 12.5f, if (active) accent else fg, medium = active))
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
         }
     }
 
     private fun render() {
         updateChrome()
-        renderDock()
-        mount.removeAllViews()
-        when (currentApp) {
-            "home" -> buildHome()
+        if (isWideScreen()) buildSidebarContents(dockedSidebar)
+        clockTextView = null
+        focusTimerLabel = null
+        contentMount.removeAllViews()
+        when (currentScreen) {
+            "dashboard" -> buildDashboard()
+            "cockpit" -> buildCockpit()
+            "habits" -> buildHabits()
+            "goals" -> buildGoals()
+            "missions" -> buildMissions()
+            "projects" -> buildProjects()
+            "knowledge" -> buildNotes("Knowledge Vault")
+            "reflections" -> buildReflections()
+            "notes" -> buildNotes("Notes")
+            "finances" -> buildFinances()
+            "analytics" -> buildAnalytics()
             "terminal" -> buildTerminal()
             "sysmon" -> buildSysMon()
             "files" -> buildFiles()
@@ -305,9 +415,7 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
             "gallery" -> buildGallery()
             "browser" -> buildBrowser()
             "editor" -> buildEditor()
-            "notes" -> buildNotes()
             "calc" -> buildCalc()
-            "clock" -> buildClock()
             "netprobe" -> buildNetProbe()
             "vulnaudit" -> buildVulnAudit()
             "cryptolab" -> buildCryptoLab()
@@ -315,15 +423,16 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
             "watchctrl" -> buildWatchCtrl()
             "apkg" -> buildPackages()
             "settings" -> buildSettings()
+            else -> buildDashboard()
         }
     }
 
-    // ---- Modern UI helpers ----
+    // ---- UI helpers ----
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun vcol() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun hrow() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private fun gap(p: LinearLayout, h: Int) = p.addView(View(this), LinearLayout.LayoutParams(1, dp(h)))
-    private fun box(fill: Int = cardBg, stroke: Int = borderCol, r: Int = 14) = GradientDrawable().apply {
+    private fun box(fill: Int = cardBg, stroke: Int = borderCol, r: Int = 12) = GradientDrawable().apply {
         setColor(fill); cornerRadius = dp(r).toFloat(); setStroke(dp(1), stroke)
     }
 
@@ -339,144 +448,439 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
             includeFontPadding = false
         }
 
-    private fun windowCard(title: String, subtitle: String? = null): LinearLayout {
+    private fun card(title: String? = null, borderOverride: Int = borderCol, fillOverride: Int = cardBg): LinearLayout {
         val c = vcol().apply {
-            background = box(panelBg, borderCol, 16)
+            background = box(fillOverride, borderOverride, 12)
             setPadding(dp(15), dp(14), dp(15), dp(14))
         }
-        val titleRow = hrow()
-        titleRow.addView(tv(title, 13.5f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
-        if (currentApp != "home") {
-            val dot = View(this).apply { background = box(accent, accent, 8) }
-            titleRow.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)))
+        title?.let {
+            c.addView(tv(it, 13.5f, fg, medium = true))
+            gap(c, 8)
         }
-        c.addView(titleRow)
-        subtitle?.let { gap(c, 2); c.addView(tv(it, 11f, muted)) }
-        gap(c, 10)
-        mount.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        contentMount.addView(c, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         return c
     }
 
-    private fun codeBlock(parent: LinearLayout, text: String) {
-        parent.addView(tv(text, 11f, fg, mono = true).apply {
-            background = box(termBg, borderCol, 10)
+    private fun codeBlock(p: LinearLayout, text: String) {
+        p.addView(tv(text, 11f, fg, mono = true).apply {
+            background = box(termBg, borderCol, 8)
             setPadding(dp(11), dp(10), dp(11), dp(10))
             setTextIsSelectable(true)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
 
-    private fun input(parent: LinearLayout, hint: String, value: String = "", password: Boolean = false): EditText {
+    private fun input(p: LinearLayout, hint: String, value: String = "", password: Boolean = false): EditText {
         val e = EditText(this).apply {
-            this.hint = hint; setText(value)
-            setHintTextColor(muted); setTextColor(fg)
+            this.hint = hint; setText(value); setHintTextColor(muted); setTextColor(fg)
             textSize = 13f; setSingleLine(true)
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
             inputType = if (password) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            background = box(surfaceBg, borderCol, 10)
+            background = box(termBg, borderCol, 8)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        parent.addView(e, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        p.addView(e, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         return e
     }
 
-    private fun btn(label: String, primary: Boolean = false, dangerBtn: Boolean = false, onClick: () -> Unit): TextView {
-        val fill = if (primary) accent else surfaceBg
-        val stroke = when { primary -> accent; dangerBtn -> danger; else -> borderCol }
-        val tc = when { primary -> Color.WHITE; dangerBtn -> danger; else -> fg }
-        return tv(label, 12f, tc, medium = true).apply {
-            gravity = Gravity.CENTER
-            background = box(fill, stroke, 10)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            setOnClickListener { onClick() }
-        }
+    private fun solidBtn(label: String, onClick: () -> Unit): TextView = tv(label, 12f, accentText, medium = true).apply {
+        gravity = Gravity.CENTER; background = box(accent, accent, 8)
+        setPadding(dp(14), dp(9), dp(14), dp(9)); setOnClickListener { onClick() }
     }
+
+    private fun outlineBtn(label: String, stroke: Int = borderCol, textCol: Int = fg, onClick: () -> Unit): TextView =
+        tv(label, 11.5f, textCol, medium = true).apply {
+            gravity = Gravity.CENTER; background = box(Color.TRANSPARENT, stroke, 8)
+            setPadding(dp(12), dp(8), dp(12), dp(8)); setOnClickListener { onClick() }
+        }
 
     private fun fullBtn(p: LinearLayout, label: String, primary: Boolean = false, dangerBtn: Boolean = false, onClick: () -> Unit) {
-        p.addView(btn(label, primary, dangerBtn, onClick), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+        val v = when {
+            primary -> solidBtn(label, onClick)
+            dangerBtn -> outlineBtn(label, danger, danger, onClick)
+            else -> outlineBtn(label, borderCol, fg, onClick)
+        }
+        p.addView(v, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
     }
 
-    private fun gauge(p: LinearLayout, label: String, valueText: String, pct: Int, barColor: Int = accent) {
+    private fun gauge(p: LinearLayout, label: String, valueText: String, pct: Int) {
         val row = hrow()
-        row.addView(tv(label, 11.5f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(tv(label, 12f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(tv(valueText, 11f, muted))
         p.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
-        val g = BarGaugeView(this).apply {
-            percent = pct; this.barColor = barColor
-            trackColor = if (isLight) Color.parseColor("#DFE5EF") else Color.parseColor("#2A2F3A")
+        val g = BarGaugeView(this).apply { percent = pct; barColor = accent; trackColor = Color.parseColor("#243138") }
+        p.addView(g, LinearLayout.LayoutParams(-1, dp(6)).apply { bottomMargin = dp(9) })
+    }
+
+    // ---- 1. DASHBOARD (matches Photo 1!) ----
+    private fun buildDashboard() {
+        val dateStr = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.ROOT).format(Date())
+        contentMount.addView(tv("Welcome, Anish.", 28f, accent, medium = true))
+        gap(contentMount, 4)
+        val sub = hrow()
+        sub.addView(tv("● System status: Optimal", 12.5f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
+        sub.addView(tv(dateStr, 10.5f, muted))
+        contentMount.addView(sub)
+        gap(contentMount, 14)
+
+        // System Warning banner
+        val mission = ctrl.kernel.sovereign.getDailyMission()
+        val warnCard = hrow().apply {
+            background = box(warnBg, warnBorder, 10)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            setOnClickListener { openScreen("vulnaudit") }
         }
-        p.addView(g, LinearLayout.LayoutParams(-1, dp(7)).apply { bottomMargin = dp(9) })
-    }
-
-    private fun iconTintFor(category: String): Int = when {
-        isLight -> Color.parseColor("#E3EAF6")
-        category == "SEC" -> Color.parseColor("#2D2940")
-        category == "APP" -> Color.parseColor("#223244")
-        category == "OS" -> Color.parseColor("#22303C")
-        else -> Color.parseColor("#252B37")
-    }
-
-    private fun iconFgFor(category: String): Int = when {
-        isLight -> accent
-        category == "SEC" -> Color.parseColor("#C7B4FF")
-        category == "APP" -> Color.parseColor("#9CC2FF")
-        else -> Color.parseColor("#ECEFF4")
-    }
-
-    // ---- 0. Minimalist Kali-Dark Desktop ----
-    private fun buildHome() {
-        val m = ctrl.hal.readMetrics()
-        val ramPct = ((m.ramUsedMb * 100) / m.ramTotalMb.coerceAtLeast(1)).coerceIn(0, 100)
-        val dskPct = (((m.storageTotalMb - m.storageFreeMb) * 100L) / m.storageTotalMb.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
-
-        val status = windowCard("System Overview", "${m.deviceModel}  ·  Android API ${m.androidApi}")
-        gauge(status, "Memory", "${m.ramUsedMb} / ${m.ramTotalMb} MB", ramPct, accent)
-        gauge(status, "Storage", "${m.storageFreeMb} MB free", dskPct, if (dskPct > 85) warn else Color.parseColor("#6E7B91"))
-        status.addView(
+        val iconBox = FrameLayout(this).apply { background = box(Color.parseColor("#3B1C18"), warnAccent, 8) }
+        iconBox.addView(OsIconView(this, "warn", Color.TRANSPARENT, warnAccent), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+        warnCard.addView(iconBox, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(12) })
+        val wc = vcol()
+        wc.addView(tv("SYSTEM WARNING", 11.5f, warnAccent, medium = true))
+        wc.addView(
             tv(
-                "${ctrl.kernel.listProcesses().size} running  ·  ${ctrl.kernel.vfs.listTrash().size} in Trash  ·  ${m.localIp}",
-                10.5f, muted
+                if (mission.isEmpty()) "System drifting toward entropy. Take immediate action to restore order."
+                else "Active mission engaged. Keep watch & AuditChain verified.",
+                11.5f, fg
             )
         )
+        warnCard.addView(wc, LinearLayout.LayoutParams(0, -2, 1f))
+        contentMount.addView(warnCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
-        val apps = windowCard("Applications", "AnishOS ${AnishProtocol.OS_VERSION} · ${AnishProtocol.OWNER_NAME}")
-        appGrid.chunked(3).forEach { chunk ->
-            val row = hrow()
-            chunk.forEachIndexed { idx, tile ->
-                val item = vcol().apply {
-                    gravity = Gravity.CENTER
-                    setPadding(dp(4), dp(10), dp(4), dp(10))
-                    background = box(Color.TRANSPARENT, Color.TRANSPARENT, 14)
-                    setOnClickListener { openApp(tile.id) }
-                }
-                item.addView(
-                    OsIconView(this, tile.id, iconTintFor(tile.category), iconFgFor(tile.category)),
-                    LinearLayout.LayoutParams(dp(44), dp(44))
-                )
-                gap(item, 6)
-                item.addView(tv(tile.label, 11.5f, fg, medium = true))
-                row.addView(item, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                    if (idx < chunk.lastIndex) rightMargin = dp(6)
-                })
+        // Daily Mission card
+        val mc = card(borderOverride = borderGlow)
+        val mh = hrow()
+        mh.addView(OsIconView(this, "missions", Color.TRANSPARENT, accent), LinearLayout.LayoutParams(dp(16), dp(16)).apply { rightMargin = dp(7) })
+        mh.addView(tv("Daily Mission", 14f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
+        mh.addView(outlineBtn("Configure", borderCol, fg) { editingMission = !editingMission; render() })
+        mc.addView(mh)
+        gap(mc, 14)
+
+        if (editingMission) {
+            val mIn = input(mc, "Define your primary mission for today…", mission)
+            fullBtn(mc, "Save Mission", primary = true) {
+                ctrl.kernel.sovereign.setDailyMission(mIn.text.toString()); persist()
+                editingMission = false; render()
             }
-            repeat(3 - chunk.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { leftMargin = dp(6) }) }
-            apps.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        } else if (mission.isEmpty()) {
+            val center = vcol().apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10)) }
+            center.addView(tv("No mission defined for today.", 12.5f, muted))
+            gap(center, 12)
+            center.addView(solidBtn("Initialize Mission") { editingMission = true; render() })
+            mc.addView(center)
+        } else {
+            mc.addView(tv(mission, 14.5f, fg, medium = true))
+            gap(mc, 8)
+            mc.addView(outlineBtn("Open Cockpit", borderGlow, accent) { openScreen("cockpit") })
+        }
+
+        // Active Goals card
+        val goals = ctrl.kernel.sovereign.getGoals()
+        val gc = card()
+        val gh = hrow()
+        gh.addView(OsIconView(this, "goals", Color.TRANSPARENT, accent), LinearLayout.LayoutParams(dp(16), dp(16)).apply { rightMargin = dp(7) })
+        gh.addView(tv("Active Goals", 14f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
+        gh.addView(tv("Manage ›", 11f, muted).apply { setOnClickListener { openScreen("goals") } })
+        gc.addView(gh)
+        gap(gc, 12)
+        goals.take(3).forEach { g ->
+            val gr = hrow()
+            gr.addView(tv(g.title, 12f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
+            gr.addView(tv(g.priority, 10f, accent, medium = true).apply {
+                background = box(accentSoft, borderGlow, 10); setPadding(dp(8), dp(2), dp(8), dp(2))
+            })
+            gc.addView(gr, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+            val bar = BarGaugeView(this).apply { percent = g.progress; barColor = accent; trackColor = Color.parseColor("#243138") }
+            gc.addView(bar, LinearLayout.LayoutParams(-1, dp(5)).apply { bottomMargin = dp(10) })
+        }
+
+        // Quote banner
+        val qc = vcol().apply {
+            gravity = Gravity.CENTER
+            background = box(if (isLight) Color.WHITE else Color.argb(180, 18, 24, 31), borderCol, 12)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+        qc.addView(tv("\"${AnishProtocol.SIGNATURE_QUOTE}\"", 13f, fg).apply {
+            typeface = Typeface.create("sans-serif", Typeface.ITALIC)
+            gravity = Gravity.CENTER
+        })
+        contentMount.addView(qc)
+    }
+
+    // ---- 2. COCKPIT (matches Photo 2!) ----
+    private fun buildCockpit() {
+        val m = ctrl.hal.readMetrics()
+        val head = hrow()
+        val left = vcol()
+        left.addView(tv("COCKPIT_V2.2", 24f, accent, medium = true))
+        left.addView(tv("ADVANCED WORKSPACE ENVIRONMENT", 9.5f, muted, mono = true))
+        head.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+        val right = vcol().apply { gravity = Gravity.END }
+        clockTextView = tv(SimpleDateFormat("hh:mm:ss a", Locale.ROOT).format(Date()), 15f, accent, medium = true, mono = true)
+        right.addView(clockTextView)
+        right.addView(tv(SimpleDateFormat("EEEE, MMM d, yyyy", Locale.ROOT).format(Date()).uppercase(Locale.ROOT), 8.5f, muted, mono = true))
+        head.addView(right)
+        contentMount.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Atmosphere / Live System card
+        val atm = card()
+        atm.addView(tv("ATMOSPHERE & TELEMETRY", 10f, muted, medium = true, mono = true))
+        gap(atm, 8)
+        val aRow1 = hrow()
+        aRow1.addView(tv("BAT  ${m.batteryPct}%", 14f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
+        aRow1.addView(tv("RAM  ${m.ramUsedMb}/${m.ramTotalMb}MB", 12f, accent, mono = true))
+        atm.addView(aRow1)
+        gap(atm, 6)
+        val aRow2 = hrow()
+        aRow2.addView(tv("DISK  ${m.storageFreeMb} MB free", 11.5f, muted), LinearLayout.LayoutParams(0, -2, 1f))
+        aRow2.addView(tv("IP  ${m.localIp}", 11.5f, muted, mono = true))
+        atm.addView(aRow2)
+
+        // Focus Engine card
+        val fc = card()
+        fc.addView(tv("FOCUS ENGINE", 10f, muted, medium = true, mono = true))
+        gap(fc, 8)
+        val fCenter = vcol().apply { gravity = Gravity.CENTER }
+        focusTimerLabel = tv("%02d:%02d".format(Locale.ROOT, focusSec / 60, focusSec % 60), 34f, accent, medium = true, mono = true)
+        fCenter.addView(focusTimerLabel)
+        gap(fCenter, 10)
+        val fBtns = hrow()
+        fBtns.addView(outlineBtn(if (focusRunning) "PAUSE" else "ENGAGE", fg, fg) { toggleFocus() }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(10) })
+        fBtns.addView(tv("RESET", 11.5f, muted, medium = true).apply {
+            setOnClickListener { focusTimer?.cancel(); focusRunning = false; focusSec = 25 * 60L; render() }
+        })
+        fCenter.addView(fBtns)
+        fc.addView(fCenter)
+
+        // Task Relay card
+        val tc = card()
+        tc.addView(tv("TASK RELAY", 10f, muted, medium = true, mono = true))
+        gap(tc, 8)
+        val taskIn = input(tc, "Queue task…")
+        fullBtn(tc, "Queue Task", primary = true) {
+            ctrl.kernel.sovereign.addTask(taskIn.text.toString()); persist(); render()
+        }
+        ctrl.kernel.sovereign.getTasks().take(4).forEach { task ->
+            val tr = hrow().apply { setPadding(0, dp(4), 0, dp(4)) }
+            val cb = CheckBox(this).apply {
+                text = task.title; isChecked = task.done
+                setTextColor(if (task.done) muted else fg); textSize = 12f
+                setOnCheckedChangeListener { _, _ -> ctrl.kernel.sovereign.toggleTask(task.id); persist(); render() }
+            }
+            tr.addView(cb, LinearLayout.LayoutParams(0, -2, 1f))
+            tr.addView(tv("×", 15f, muted).apply { setOnClickListener { ctrl.kernel.sovereign.removeTask(task.id); persist(); render() } })
+            tc.addView(tr)
+        }
+
+        // Neural Audio card (real offline AudioTrack synth!)
+        val na = card()
+        na.addView(tv("NEURAL AUDIO", 10f, muted, medium = true, mono = true))
+        gap(na, 8)
+        listOf("CYBER_RAIN" to "DATA_STREAM", "DEEP_SPACE" to "LOFI_VOID").forEach { (a, b) ->
+            val nr = hrow()
+            listOf(a, b).forEachIndexed { idx, track ->
+                val playing = NeuralAudioPlayer.activeTrack == track
+                nr.addView(
+                    outlineBtn(if (playing) "■ $track" else "♪ $track", if (playing) accent else fg, if (playing) accent else fg) {
+                        NeuralAudioPlayer.toggle(track); render()
+                    },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { if (idx == 0) rightMargin = dp(8) }
+                )
+            }
+            na.addView(nr, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+
+        // Knowledge Scan card
+        val ks = card()
+        ks.addView(tv("KNOWLEDGE SCAN", 10f, muted, medium = true, mono = true))
+        gap(ks, 8)
+        val sr = hrow()
+        val qIn = EditText(this).apply {
+            hint = "Search global data…"; setHintTextColor(muted); setTextColor(fg); textSize = 12.5f
+            setSingleLine(true); background = box(termBg, borderCol, 8); setPadding(dp(11), dp(9), dp(11), dp(9))
+        }
+        sr.addView(qIn, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+        sr.addView(solidBtn("GO") {
+            val q = qIn.text.toString().trim()
+            if (q.isNotEmpty()) { browserUrl = "https://duckduckgo.com/?q=${Uri.encode(q)}"; openScreen("browser") }
+        })
+        ks.addView(sr)
+        gap(ks, 8)
+        val chipsScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val chipsRow = hrow()
+        listOf("Physics", "Cosmology", "PenTesting", "AI", "Quantum").forEach { topic ->
+            chipsRow.addView(
+                tv(topic, 10.5f, accent, medium = true).apply {
+                    background = box(accentSoft, borderGlow, 8); setPadding(dp(9), dp(5), dp(9), dp(5))
+                    setOnClickListener { browserUrl = "https://duckduckgo.com/?q=${Uri.encode(topic)}"; openScreen("browser") }
+                },
+                LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+            )
+        }
+        chipsScroll.addView(chipsRow)
+        ks.addView(chipsScroll)
+
+        // Quick Launch Links row
+        val linksScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val lr = hrow()
+        listOf(
+            "B12_SITE" to "https://anishkushwaha.co.in",
+            "PORTFOLIO" to "https://anish-kushwaha.online",
+            "GITHUB" to "https://github.com/Anish-Kushwaha",
+            "LEETCODE" to "https://leetcode.com/u/Anish-Kushwaha/",
+            "CHESS" to "https://www.chess.com/member/anish-kushwaha"
+        ).forEach { (lbl, url) ->
+            lr.addView(
+                outlineBtn(lbl, borderCol, accent) { browserUrl = url; openScreen("browser") },
+                LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+            )
+        }
+        linksScroll.addView(lr)
+        contentMount.addView(linksScroll)
+    }
+
+    private fun toggleFocus() {
+        if (focusRunning) { focusTimer?.cancel(); focusRunning = false }
+        else {
+            focusRunning = true
+            focusTimer = object : CountDownTimer(focusSec * 1000L, 1000L) {
+                override fun onTick(ms: Long) {
+                    focusSec = ms / 1000L
+                    focusTimerLabel?.text = "%02d:%02d".format(Locale.ROOT, focusSec / 60, focusSec % 60)
+                }
+                override fun onFinish() {
+                    focusRunning = false; focusSec = 0L; ctrl.hal.vibrateHaptic("ALERT")
+                    focusTimerLabel?.text = "00:00"
+                }
+            }.start()
+        }
+        render()
+    }
+
+    // ---- 3. Sovereign Life-OS Modules ----
+    private fun buildHabits() {
+        val c = card("Habits")
+        val hIn = input(c, "New habit…")
+        fullBtn(c, "Add Habit", primary = true) { ctrl.kernel.sovereign.addHabit(hIn.text.toString()); persist(); render() }
+        ctrl.kernel.sovereign.getHabits().forEach { h ->
+            val r = hrow().apply { background = box(surfaceBg, borderCol, 10); setPadding(dp(10), dp(9), dp(10), dp(9)) }
+            val cb = CheckBox(this).apply {
+                text = h.title; isChecked = h.doneToday; setTextColor(fg)
+                setOnCheckedChangeListener { _, _ -> ctrl.kernel.sovereign.toggleHabit(h.id); persist(); render() }
+            }
+            r.addView(cb, LinearLayout.LayoutParams(0, -2, 1f))
+            r.addView(tv("${h.streak}d streak", 11f, accent, medium = true))
+            c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         }
     }
 
-    // ---- 1. Terminal (authentic Kali prompt strictly here) ----
+    private fun buildGoals() {
+        val c = card("Active Goals")
+        val gIn = input(c, "New goal…")
+        fullBtn(c, "Add Goal", primary = true) { ctrl.kernel.sovereign.addGoal(gIn.text.toString(), "High"); persist(); render() }
+        ctrl.kernel.sovereign.getGoals().forEach { g ->
+            val boxCard = vcol().apply { background = box(surfaceBg, borderCol, 10); setPadding(dp(12), dp(10), dp(12), dp(10)) }
+            val row = hrow()
+            row.addView(tv("${g.title} (${g.progress}%)", 12.5f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(tv(g.priority, 10f, accent).apply { background = box(accentSoft, borderGlow, 8); setPadding(dp(7), dp(2), dp(7), dp(2)) })
+            boxCard.addView(row)
+            gap(boxCard, 6)
+            boxCard.addView(BarGaugeView(this).apply { percent = g.progress; barColor = accent; trackColor = Color.parseColor("#243138") }, LinearLayout.LayoutParams(-1, dp(6)))
+            gap(boxCard, 8)
+            val br = hrow()
+            br.addView(outlineBtn("+10%", borderGlow, accent) { ctrl.kernel.sovereign.bumpGoal(g.id, 10); persist(); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+            br.addView(outlineBtn("Remove", danger, danger) { ctrl.kernel.sovereign.removeGoal(g.id); persist(); render() }, LinearLayout.LayoutParams(0, -2, 1f))
+            boxCard.addView(br)
+            c.addView(boxCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+    }
+
+    private fun buildMissions() {
+        val c = card("Missions")
+        val mIn = input(c, "Set Daily Mission…", ctrl.kernel.sovereign.getDailyMission())
+        fullBtn(c, "Save Daily Mission", primary = true) { ctrl.kernel.sovereign.setDailyMission(mIn.text.toString()); persist(); render() }
+        val tIn = input(c, "Queue mission task…")
+        fullBtn(c, "Add Task") { ctrl.kernel.sovereign.addTask(tIn.text.toString()); persist(); render() }
+        ctrl.kernel.sovereign.getTasks().forEach { t ->
+            val cb = CheckBox(this).apply {
+                text = t.title; isChecked = t.done; setTextColor(if (t.done) muted else fg)
+                setOnCheckedChangeListener { _, _ -> ctrl.kernel.sovereign.toggleTask(t.id); persist(); render() }
+            }
+            c.addView(cb)
+        }
+    }
+
+    private fun buildProjects() {
+        val c = card("Projects")
+        val pName = input(c, "Project name")
+        val pSum = input(c, "Summary")
+        fullBtn(c, "Add Project", primary = true) { ctrl.kernel.sovereign.addProject(pName.text.toString(), pSum.text.toString()); persist(); render() }
+        ctrl.kernel.sovereign.getProjects().forEach { p ->
+            val row = vcol().apply { background = box(surfaceBg, borderCol, 10); setPadding(dp(12), dp(10), dp(12), dp(10)) }
+            val h = hrow()
+            h.addView(tv(p.name, 13f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
+            h.addView(tv(p.status, 9.5f, accent, mono = true))
+            row.addView(h)
+            row.addView(tv(p.summary, 11.5f, muted))
+            c.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+    }
+
+    private fun buildReflections() {
+        val c = card("Reflections")
+        val rIn = input(c, "Write today's reflection…")
+        fullBtn(c, "Log Entry", primary = true) {
+            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(Date())
+            ctrl.kernel.sovereign.appendReflection("[$stamp] ${rIn.text}"); persist(); render()
+        }
+        codeBlock(c, ctrl.kernel.sovereign.getReflections())
+    }
+
+    private fun buildFinances() {
+        val c = card("Finances")
+        c.addView(tv("Net Balance: ₹${"%.2f".format(ctrl.kernel.sovereign.netBalance())}", 20f, accent, medium = true))
+        gap(c, 8)
+        val lbl = input(c, "Label")
+        val amt = input(c, "Amount")
+        val r = hrow()
+        r.addView(solidBtn("+ Income") {
+            ctrl.kernel.sovereign.addFinance(lbl.text.toString(), amt.text.toString().toDoubleOrNull() ?: 0.0, "INCOME"); persist(); render()
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        r.addView(outlineBtn("- Expense", danger, danger) {
+            ctrl.kernel.sovereign.addFinance(lbl.text.toString(), amt.text.toString().toDoubleOrNull() ?: 0.0, "EXPENSE"); persist(); render()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        ctrl.kernel.sovereign.getFinances().forEach { f ->
+            val fr = hrow().apply { setPadding(0, dp(4), 0, dp(4)) }
+            fr.addView(tv(f.label, 12f, fg), LinearLayout.LayoutParams(0, -2, 1f))
+            fr.addView(tv("${if (f.type == "INCOME") "+" else "-"}₹${f.amount}", 12f, if (f.type == "INCOME") accent else warnAccent, mono = true))
+            c.addView(fr)
+        }
+    }
+
+    private fun buildAnalytics() {
+        val habits = ctrl.kernel.sovereign.getHabits()
+        val doneHabits = habits.count { it.doneToday }
+        val goals = ctrl.kernel.sovereign.getGoals()
+        val avgGoal = if (goals.isEmpty()) 0 else goals.sumOf { it.progress } / goals.size
+        val m = ctrl.hal.readMetrics()
+        val c = card("Analytics & System Metrics")
+        gauge(c, "Habit Completion Today", "$doneHabits / ${habits.size}", if (habits.isEmpty()) 0 else (doneHabits * 100) / habits.size)
+        gauge(c, "Average Goal Progress", "$avgGoal%", avgGoal)
+        gauge(c, "Host RAM Utilization", "${m.ramUsedMb}/${m.ramTotalMb} MB", ((m.ramUsedMb * 100) / m.ramTotalMb.coerceAtLeast(1)))
+        gauge(c, "Battery Level", "${m.batteryPct}%", m.batteryPct.coerceAtLeast(0))
+    }
+
+    // ---- 4. Core OS & SecOps Apps ----
     private fun buildTerminal() {
-        val c = windowCard("Terminal", "Target: $shellTarget")
-        val modeRow = hrow()
-        modeRow.addView(btn("Phone", shellTarget == "PHONE") { shellTarget = "PHONE"; render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        modeRow.addView(btn("Watch (Remote)", shellTarget == "WATCH") { shellTarget = "WATCH"; render() }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(modeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val c = card("Terminal")
+        val mr = hrow()
+        mr.addView(if (shellTarget == "PHONE") solidBtn("Phone") { shellTarget = "PHONE"; render() } else outlineBtn("Phone") { shellTarget = "PHONE"; render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        mr.addView(if (shellTarget == "WATCH") solidBtn("Watch RPC") { shellTarget = "WATCH"; render() } else outlineBtn("Watch RPC") { shellTarget = "WATCH"; render() }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(mr, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         codeBlock(c, shellLines.takeLast(24).joinToString("\n"))
-        val cmdIn = input(c, "Enter command (help, ls, ps, trash, sec help)")
-        fullBtn(c, "Run", primary = true) {
+        val cmdIn = input(c, "help, ls, ps, trash, calc, sec help")
+        fullBtn(c, "Run on $shellTarget", primary = true) {
             val line = cmdIn.text.toString().trim()
             if (line.isBlank()) return@fullBtn
-            shellLines.add("┌──(anish㉿${if (shellTarget == "PHONE") "kali-phone" else "watch"})-[~]\n└─$ $line")
+            shellLines.add("┌──(anish㉿${if (shellTarget == "PHONE") "anish-os" else "watch"})-[~]\n└─$ $line")
             if (shellTarget == "PHONE") {
                 executor.execute {
                     val out = ctrl.shell.execute(line)
@@ -487,115 +891,86 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
                 }
             } else { ctrl.sendCommand(CommandType.EXEC_SHELL, mapOf("cmd" to line)); render() }
         }
-        val quick = hrow()
-        listOf("uname -a", "ps", "ls /", "free").forEach { q ->
-            quick.addView(btn(q.substringBefore(" ")) {
-                shellLines.add("└─$ $q"); shellLines.add(ctrl.shell.execute(q)); render()
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
-        }
-        c.addView(quick)
     }
 
-    // ---- 2. System Monitor ----
     private fun buildSysMon() {
         val m = ctrl.hal.readMetrics()
-        val ramPct = ((m.ramUsedMb * 100) / m.ramTotalMb.coerceAtLeast(1)).coerceIn(0, 100)
-        val dskPct = (((m.storageTotalMb - m.storageFreeMb) * 100L) / m.storageTotalMb.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
-        val c = windowCard("System Monitor", "${m.cpuAbi} · ${m.cpuCores} cores · ${m.localIp}")
-        gauge(c, "Memory", "${m.ramUsedMb} / ${m.ramTotalMb} MB", ramPct, accent)
-        gauge(c, "Storage", "${m.storageFreeMb} / ${m.storageTotalMb} MB free", dskPct, warn)
-        gauge(c, "Battery", "${m.batteryPct}%", m.batteryPct.coerceAtLeast(0), accent)
-        codeBlock(c, "Kernel: ${m.procVersion.take(180)}\nUptime: ${ctrl.kernel.uptimeSec()}s (host ${m.hostUptimeSec}s)")
-
-        val pCard = windowCard("Processes (${ctrl.kernel.listProcesses().size})")
+        val c = card("System Monitor")
+        gauge(c, "Memory", "${m.ramUsedMb}/${m.ramTotalMb} MB", ((m.ramUsedMb * 100) / m.ramTotalMb.coerceAtLeast(1)))
+        gauge(c, "Storage", "${m.storageFreeMb} MB free", (((m.storageTotalMb - m.storageFreeMb) * 100L) / m.storageTotalMb.coerceAtLeast(1L)).toInt())
+        gauge(c, "Battery", "${m.batteryPct}%", m.batteryPct.coerceAtLeast(0))
+        codeBlock(c, "Kernel: ${m.procVersion.take(180)}\nIP: ${m.localIp}  ·  API ${m.androidApi}")
         ctrl.kernel.listProcesses().forEach { p ->
-            val r = hrow().apply { background = box(surfaceBg, borderCol, 10); setPadding(dp(10), dp(8), dp(10), dp(8)) }
-            val info = vcol()
-            info.addView(tv(p.name, 12f, fg, medium = true))
-            info.addView(tv("PID ${p.pid} · ${p.ramMb} MB", 10f, muted))
-            r.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-            if (p.protected) r.addView(tv("System", 10f, muted))
-            else r.addView(btn("End", dangerBtn = true) { ctrl.kernel.killProcess(p.pid, "sysmon"); render() })
-            pCard.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-        }
-        fullBtn(pCard, "Refresh", primary = true) { render() }
-    }
-
-    // ---- 3. Files ----
-    private fun buildFiles() {
-        val c = windowCard("Files", fmDir)
-        if (fmDir != "/") fullBtn(c, "↑  Parent folder") { fmDir = ctrl.kernel.vfs.normalize("$fmDir/.."); render() }
-        val newIn = input(c, "New file or folder name")
-        val row = hrow()
-        row.addView(btn("New File", primary = true) {
-            val n = newIn.text.toString().trim()
-            if (n.isNotEmpty()) { val t = ctrl.kernel.vfs.normalize("$fmDir/$n"); ctrl.kernel.vfs.write(t, ""); editorPath = t; openApp("editor") }
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        row.addView(btn("New Folder") {
-            val n = newIn.text.toString().trim()
-            if (n.isNotEmpty()) { ctrl.kernel.vfs.mkdir("$fmDir/$n"); render() }
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-
-        ctrl.kernel.vfs.ls(fmDir).forEach { entry ->
-            val full = ctrl.kernel.vfs.normalize(if (fmDir == "/") "/$entry" else "$fmDir/$entry")
-            val isFolder = entry.endsWith("/")
-            val r = hrow().apply { background = box(cardBg, borderCol, 10); setPadding(dp(10), dp(8), dp(10), dp(8)) }
-            r.addView(OsIconView(this, if (isFolder) "files" else "notes", iconTintFor("SYS"), iconFgFor("SYS")), LinearLayout.LayoutParams(dp(26), dp(26)))
-            r.addView(tv("  $entry", 12.5f, fg, medium = isFolder).apply {
-                setOnClickListener { if (isFolder) { fmDir = full; render() } else { editorPath = full; openApp("editor") } }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (!isFolder) r.addView(tv("Trash", 11f, danger, medium = true).apply { setOnClickListener { ctrl.kernel.vfs.trash(full); render() } })
+            val r = hrow().apply { background = box(surfaceBg, borderCol, 8); setPadding(dp(10), dp(8), dp(10), dp(8)) }
+            r.addView(tv("${p.pid} · ${p.name} (${p.ramMb} MB)", 11.5f, fg), LinearLayout.LayoutParams(0, -2, 1f))
+            if (p.protected) r.addView(tv("Core", 10f, muted))
+            else r.addView(outlineBtn("End", danger, danger) { ctrl.kernel.killProcess(p.pid, "sysmon"); render() })
             c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
         }
     }
 
-    // ---- 4. Trash / Recycle Bin ----
-    private fun buildTrash() {
-        val items = ctrl.kernel.vfs.listTrash()
-        val c = windowCard("Trash", "${items.size} deleted item(s)")
-        if (items.isEmpty()) c.addView(tv("Your recycle bin is empty.", 12.5f, muted))
-        else {
-            items.forEach { entry ->
-                val row = vcol().apply { background = box(surfaceBg, borderCol, 12); setPadding(dp(11), dp(10), dp(11), dp(10)) }
-                row.addView(tv(entry.originalPath.substringAfterLast('/'), 12.5f, fg, medium = true))
-                row.addView(tv("${entry.originalPath} · ${entry.sizeBytes} B", 10.5f, muted))
-                gap(row, 8)
-                val actions = hrow()
-                actions.addView(btn("Restore", primary = true) { ctrl.kernel.vfs.restoreFromTrash(entry.id); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-                actions.addView(btn("Delete", dangerBtn = true) { ctrl.kernel.vfs.deleteTrashItem(entry.id); render() }, LinearLayout.LayoutParams(0, -2, 1f))
-                row.addView(actions)
-                c.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
-            }
-            fullBtn(c, "Empty Trash", dangerBtn = true) { ctrl.kernel.vfs.emptyTrash(); render() }
+    private fun buildFiles() {
+        val c = card("Files · $fmDir")
+        if (fmDir != "/") fullBtn(c, "↑ Parent folder") { fmDir = ctrl.kernel.vfs.normalize("$fmDir/.."); render() }
+        val newIn = input(c, "New file or folder name")
+        val row = hrow()
+        row.addView(solidBtn("New File") {
+            val n = newIn.text.toString().trim()
+            if (n.isNotEmpty()) { editorPath = ctrl.kernel.vfs.normalize("$fmDir/$n"); ctrl.kernel.vfs.write(editorPath, ""); persist(); openScreen("editor") }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        row.addView(outlineBtn("New Folder") {
+            val n = newIn.text.toString().trim()
+            if (n.isNotEmpty()) { ctrl.kernel.vfs.mkdir("$fmDir/$n"); render() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        ctrl.kernel.vfs.ls(fmDir).forEach { entry ->
+            val full = ctrl.kernel.vfs.normalize(if (fmDir == "/") "/$entry" else "$fmDir/$entry")
+            val isDir = entry.endsWith("/")
+            val r = hrow().apply { background = box(surfaceBg, borderCol, 8); setPadding(dp(10), dp(8), dp(10), dp(8)) }
+            r.addView(tv(entry, 12f, if (isDir) accent else fg, isDir).apply {
+                setOnClickListener { if (isDir) { fmDir = full; render() } else { editorPath = full; openScreen("editor") } }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (!isDir) r.addView(tv("Trash", 11f, danger).apply { setOnClickListener { ctrl.kernel.vfs.trash(full); persist(); render() } })
+            c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
         }
     }
 
-    // ---- 5. Gallery ----
+    private fun buildTrash() {
+        val items = ctrl.kernel.vfs.listTrash()
+        val c = card("Trash (${items.size})")
+        if (items.isEmpty()) c.addView(tv("Recycle bin is empty.", 12.5f, muted))
+        else {
+            items.forEach { e ->
+                c.addView(tv("${e.originalPath} · ${e.sizeBytes} B", 11.5f, fg))
+                val r = hrow()
+                r.addView(solidBtn("Restore") { ctrl.kernel.vfs.restoreFromTrash(e.id); persist(); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                r.addView(outlineBtn("Delete", danger, danger) { ctrl.kernel.vfs.deleteTrashItem(e.id); persist(); render() }, LinearLayout.LayoutParams(0, -2, 1f))
+                c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5); bottomMargin = dp(10) })
+            }
+            fullBtn(c, "Empty Trash", dangerBtn = true) { ctrl.kernel.vfs.emptyTrash(); persist(); render() }
+        }
+    }
+
     private fun buildGallery() {
-        val c = windowCard("Gallery", "Pictures stored privately in AnishOS")
+        val c = card("Gallery")
         fullBtn(c, "Import Image", primary = true) {
             startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, pickImageReq)
         }
         val picDir = File(filesDir, "pictures").apply { mkdirs() }
         val images = picDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }.orEmpty()
         if (images.isEmpty()) {
-            val bmp = Bitmap.createBitmap(480, 220, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            canvas.drawColor(Color.parseColor("#1E222A"))
-            val p = Paint().apply { isAntiAlias = true; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); color = accent; textSize = 30f }
-            canvas.drawText("AnishOS Gallery", 32f, 88f, p)
-            p.color = Color.parseColor("#8E97A6"); p.textSize = 18f
-            canvas.drawText("Import any image to view dimensions and SHA-256.", 32f, 128f, p)
+            val bmp = Bitmap.createBitmap(480, 200, Bitmap.Config.ARGB_8888)
+            val cv = Canvas(bmp); cv.drawColor(Color.parseColor("#131920"))
+            val p = Paint().apply { isAntiAlias = true; color = accent; textSize = 28f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+            cv.drawText("ANISH_OS Gallery", 28f, 88f, p)
+            p.color = muted; p.textSize = 18f; cv.drawText("Import photos to inspect SHA-256 & dimensions.", 28f, 126f, p)
             c.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true })
         } else {
             val active = selectedGalleryFile?.takeIf { it.exists() } ?: images.first()
             BitmapFactory.decodeFile(active.absolutePath)?.let { bmp ->
                 c.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true })
-                gap(c, 8)
                 val sha = MessageDigest.getInstance("SHA-256").digest(active.readBytes()).joinToString("") { "%02x".format(it) }.take(24)
-                c.addView(tv("${active.name}  ·  ${bmp.width}×${bmp.height}  ·  ${active.length() / 1024} KB", 11.5f, fg, medium = true))
-                c.addView(tv("SHA-256: $sha…", 10.5f, muted, mono = true))
+                c.addView(tv("${active.name} · ${bmp.width}×${bmp.height} · SHA $sha…", 11f, muted, mono = true))
                 gap(c, 8)
             }
             fullBtn(c, "Delete Image", dangerBtn = true) { active.delete(); selectedGalleryFile = null; render() }
@@ -603,63 +978,54 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         }
     }
 
-    // ---- 6. Browser ----
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildBrowser() {
-        val c = windowCard("Browser", if (browserJsEnabled) "JavaScript enabled" else "Safe mode (JS off)")
+        val c = card("Browser")
         val urlIn = input(c, "https://...", browserUrl)
         val web = WebView(this).apply {
             settings.javaScriptEnabled = browserJsEnabled; settings.domStorageEnabled = browserJsEnabled
-            webViewClient = WebViewClient(); webChromeClient = WebChromeClient(); setBackgroundColor(cardBg)
+            webViewClient = WebViewClient(); webChromeClient = WebChromeClient(); setBackgroundColor(termBg)
         }
         val row = hrow()
-        row.addView(btn("Go", primary = true) {
+        row.addView(solidBtn("Go") {
             val raw = urlIn.text.toString().trim()
-            if (raw.isNotEmpty()) {
-                browserUrl = if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "https://$raw"
-                ctrl.kernel.vfs.append("/home/anish/.history", browserUrl); web.loadUrl(browserUrl)
-            }
+            if (raw.isNotEmpty()) { browserUrl = if (raw.startsWith("http")) raw else "https://$raw"; web.loadUrl(browserUrl) }
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
-        row.addView(btn("‹") { if (web.canGoBack()) web.goBack() }, LinearLayout.LayoutParams(dp(42), -2).apply { rightMargin = dp(4) })
-        row.addView(btn("›") { if (web.canGoForward()) web.goForward() }, LinearLayout.LayoutParams(dp(42), -2).apply { rightMargin = dp(4) })
-        row.addView(btn(if (browserJsEnabled) "JS On" else "JS Off") { browserJsEnabled = !browserJsEnabled; render() }, LinearLayout.LayoutParams(dp(64), -2))
+        row.addView(outlineBtn("‹") { if (web.canGoBack()) web.goBack() }, LinearLayout.LayoutParams(dp(42), -2).apply { rightMargin = dp(4) })
+        row.addView(outlineBtn("›") { if (web.canGoForward()) web.goForward() }, LinearLayout.LayoutParams(dp(42), -2).apply { rightMargin = dp(4) })
+        row.addView(outlineBtn(if (browserJsEnabled) "JS On" else "JS Off") { browserJsEnabled = !browserJsEnabled; render() }, LinearLayout.LayoutParams(dp(68), -2))
         c.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        fullBtn(c, "Audit Site in VulnAudit") { vulnTarget = urlIn.text.toString(); openApp("vulnaudit") }
-        c.addView(web, LinearLayout.LayoutParams(-1, dp(380)).apply { bottomMargin = dp(8) })
+        c.addView(web, LinearLayout.LayoutParams(-1, dp(380)))
         web.loadUrl(browserUrl)
     }
 
-    // ---- 7. Editor ----
     private fun buildEditor() {
-        val c = windowCard("Editor", editorPath)
+        val c = card("Editor · $editorPath")
         val edit = EditText(this).apply {
             setText(ctrl.kernel.vfs.read(editorPath).getOrElse { "" })
-            setTextColor(fg); textSize = 12f; typeface = Typeface.MONOSPACE; gravity = Gravity.TOP; minLines = 10
-            background = box(termBg, borderCol, 10); setPadding(dp(12), dp(10), dp(12), dp(10))
+            setTextColor(fg); textSize = 12f; typeface = Typeface.MONOSPACE; minLines = 10; gravity = Gravity.TOP
+            background = box(termBg, borderCol, 8); setPadding(dp(11), dp(10), dp(11), dp(10))
         }
         c.addView(edit, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        fullBtn(c, "Save File", primary = true) { ctrl.kernel.vfs.write(editorPath, edit.text.toString()); render() }
+        fullBtn(c, "Save", primary = true) { ctrl.kernel.vfs.write(editorPath, edit.text.toString()); persist(); render() }
         if (editorPath.endsWith(".sh")) fullBtn(c, "Run Script") {
-            shellLines.add("└─$ sh $editorPath"); shellLines.add(ctrl.shell.execute("sh $editorPath")); openApp("terminal")
+            shellLines.add("└─$ sh $editorPath"); shellLines.add(ctrl.shell.execute("sh $editorPath")); openScreen("terminal")
         }
-        fullBtn(c, "Back to Files") { openApp("files") }
     }
 
-    // ---- 8. Notes ----
-    private fun buildNotes() {
-        val c = windowCard("Notes", "Markdown notes synced in /home/anish/Notes")
-        val titleIn = input(c, "New note title")
+    private fun buildNotes(title: String) {
+        val c = card(title)
+        val nIn = input(c, "New note title…")
         fullBtn(c, "Create Note", primary = true) {
-            val t = titleIn.text.toString().trim().ifEmpty { "note_${System.currentTimeMillis() % 999}" }
+            val t = nIn.text.toString().trim().ifEmpty { "note_${System.currentTimeMillis() % 999}" }
             editorPath = "/home/anish/Notes/${t.removeSuffix(".md")}.md"
-            ctrl.kernel.vfs.write(editorPath, "# $t\n"); openApp("editor")
+            ctrl.kernel.vfs.write(editorPath, "# $t\n"); persist(); openScreen("editor")
         }
-        ctrl.kernel.vfs.ls("/home/anish/Notes").forEach { f -> fullBtn(c, f) { editorPath = "/home/anish/Notes/$f"; openApp("editor") } }
+        ctrl.kernel.vfs.ls("/home/anish/Notes").forEach { f -> fullBtn(c, f) { editorPath = "/home/anish/Notes/$f"; openScreen("editor") } }
     }
 
-    // ---- 9. Calc ----
     private fun buildCalc() {
-        val c = windowCard("Calculator", "Standard, hex (0x) and binary (0b)")
+        val c = card("Calculator")
         val exprIn = input(c, "(0xFF * 4) + 2", calcExpr)
         fullBtn(c, "Calculate", primary = true) {
             calcExpr = exprIn.text.toString()
@@ -669,69 +1035,41 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         codeBlock(c, calcOut)
     }
 
-    // ---- 10. Clock ----
-    private fun buildClock() {
-        val c = windowCard("Clock", "System time & focus timer")
-        val now = SimpleDateFormat("HH:mm:ss", Locale.ROOT).format(Date())
-        val fm = "%02d:%02d".format(Locale.ROOT, focusSec / 60, focusSec % 60)
-        c.addView(tv(now, 30f, fg, medium = true))
-        c.addView(tv("Focus timer: $fm  ·  ${if (focusRunning) "Running" else "Paused"}", 12f, muted))
-        gap(c, 10)
-        fullBtn(c, if (focusRunning) "Pause Timer" else "Start 25-min Focus", primary = true) {
-            if (focusRunning) { focusTimer?.cancel(); focusRunning = false }
-            else {
-                focusRunning = true
-                focusTimer = object : CountDownTimer(focusSec * 1000L, 1000L) {
-                    override fun onTick(ms: Long) { focusSec = ms / 1000L; if (currentApp == "clock") render() }
-                    override fun onFinish() { focusRunning = false; focusSec = 0; ctrl.hal.vibrateHaptic("ALERT"); if (currentApp == "clock") render() }
-                }.start()
-            }
-            render()
-        }
-        fullBtn(c, "Reset") { focusTimer?.cancel(); focusRunning = false; focusSec = 25 * 60L; render() }
-    }
-
-    // ---- 11. NetProbe ----
     private fun buildNetProbe() {
-        val c = windowCard("NetProbe", "Authorized TCP service discovery (max 64 ports)")
-        val hostIn = input(c, "Hostname or IPv4", netHost)
-        val portIn = input(c, "common | 22,80,443 | 80-90", netPorts)
-        val authCb = CheckBox(this).apply {
-            text = "I own or have permission to test this host"
-            isChecked = netAuthorized; setTextColor(muted); textSize = 11.5f
+        val c = card("NetProbe")
+        val hIn = input(c, "Authorized host/IP", netHost)
+        val pIn = input(c, "common | 22,80,443", netPorts)
+        val cb = CheckBox(this).apply {
+            text = "Authorized target only"; isChecked = netAuthorized; setTextColor(muted)
             setOnCheckedChangeListener { _, checked -> netAuthorized = checked }
         }
-        c.addView(authCb, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        c.addView(cb)
         fullBtn(c, "Run Probe", primary = true) {
-            if (!netAuthorized) { netOutput = "Please confirm authorization first."; render(); return@fullBtn }
-            netHost = hostIn.text.toString().trim(); netPorts = portIn.text.toString().trim()
-            netOutput = "Probing $netHost…"; render()
+            if (!netAuthorized) { netOutput = "Confirm authorization first."; render(); return@fullBtn }
+            netHost = hIn.text.toString().trim(); netPorts = pIn.text.toString().trim(); netOutput = "Probing…"; render()
             executor.execute {
                 val res = NetProbeEngine.probeHost(netHost, netPorts)
-                ctrl.kernel.audit.record("netprobe", "probe", netHost)
-                runOnUiThread { netOutput = res; if (currentApp == "netprobe") render() }
+                runOnUiThread { netOutput = res; if (currentScreen == "netprobe") render() }
             }
         }
-        fullBtn(c, "DNS Lookup") {
-            netHost = hostIn.text.toString().trim()
-            executor.execute { val r = NetDiagnostics.resolveDns(netHost); runOnUiThread { netOutput = r; if (currentApp == "netprobe") render() } }
+        fullBtn(c, "DNS Resolve") {
+            netHost = hIn.text.toString().trim()
+            executor.execute { val r = NetDiagnostics.resolveDns(netHost); runOnUiThread { netOutput = r; if (currentScreen == "netprobe") render() } }
         }
         codeBlock(c, netOutput)
     }
 
-    // ---- 12. VulnAudit ----
     private fun buildVulnAudit() {
-        val c = windowCard("VulnAudit", "Defensive misconfiguration & device posture scanner")
-        val targetIn = input(c, "Authorized URL or domain", vulnTarget)
+        val c = card("VulnAudit")
+        val tIn = input(c, "Authorized URL or host", vulnTarget)
         fullBtn(c, "Audit Target", primary = true) {
-            vulnTarget = targetIn.text.toString().trim(); vulnOutput = "Auditing $vulnTarget…"; render()
+            vulnTarget = tIn.text.toString().trim(); vulnOutput = "Auditing…"; render()
             executor.execute {
                 val res = VulnAuditEngine.auditRemote(vulnTarget)
-                ctrl.kernel.audit.record("vulnaudit", "audit.remote", vulnTarget)
-                runOnUiThread { vulnOutput = res; if (currentApp == "vulnaudit") render() }
+                runOnUiThread { vulnOutput = res; if (currentScreen == "vulnaudit") render() }
             }
         }
-        fullBtn(c, "Check This Device Posture") {
+        fullBtn(c, "Local Device Posture") {
             val vr = ctrl.kernel.audit.verify()
             val dbg = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
             vulnOutput = VulnAuditEngine.auditLocalHost(
@@ -742,77 +1080,63 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         codeBlock(c, vulnOutput)
     }
 
-    // ---- 13. CryptoLab ----
     private fun buildCryptoLab() {
-        val c = windowCard("CryptoLab", "Offline hashing, encoding, JWT & TOTP")
-        val dataIn = input(c, "Text, Base64, JWT or Base32 secret")
-        val r1 = hrow()
-        r1.addView(btn("SHA-256", primary = true) { cryptoOutput = CryptoToolkit.hash("sha256", dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        r1.addView(btn("SHA-512") { cryptoOutput = CryptoToolkit.hash("sha512", dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        r1.addView(btn("MD5") { cryptoOutput = CryptoToolkit.hash("md5", dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(r1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-        val r2 = hrow()
-        r2.addView(btn("B64 Enc") { cryptoOutput = CryptoToolkit.b64Encode(dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        r2.addView(btn("JWT") { cryptoOutput = CryptoToolkit.inspectJwt(dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        r2.addView(btn("Entropy") { cryptoOutput = CryptoToolkit.estimateEntropy(dataIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(r2, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val c = card("CryptoLab")
+        val dIn = input(c, "Text, JWT or Base32 secret")
+        val r = hrow()
+        r.addView(solidBtn("SHA-256") { cryptoOutput = CryptoToolkit.hash("sha256", dIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        r.addView(outlineBtn("JWT") { cryptoOutput = CryptoToolkit.inspectJwt(dIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        r.addView(outlineBtn("Entropy") { cryptoOutput = CryptoToolkit.estimateEntropy(dIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         codeBlock(c, cryptoOutput)
     }
 
-    // ---- 14. Audit Log ----
     private fun buildAuditLog() {
         val vr = ctrl.kernel.audit.verify()
-        val c = windowCard("Audit Log", "${if (vr.valid) "Integrity verified" else "Tampered"} · ${vr.entries} entries")
-        codeBlock(c, "Head: ${vr.headHash}\n\n" + ctrl.kernel.audit.recent(14).joinToString("\n"))
-        fullBtn(c, "Verify Integrity", primary = true) { render() }
+        val c = card("Audit Log")
+        codeBlock(c, "${if (vr.valid) "INTACT" else "TAMPERED"} · ${vr.entries} entries\nHead: ${vr.headHash}\n\n${ctrl.kernel.audit.recent(14).joinToString("\n")}")
+        fullBtn(c, "Verify Chain", primary = true) { render() }
     }
 
-    // ---- 15. Watch Controller ----
     private fun buildWatchCtrl() {
         val prefs = getSharedPreferences(PhoneDataLayerService.PREFS, MODE_PRIVATE)
         val pending = prefs.getBoolean(PhoneDataLayerService.KEY_PENDING, false)
         val linked = prefs.getBoolean(PhoneDataLayerService.KEY_LINKED, false)
         val tel = ctrl.latestTelemetry
-
-        val c = windowCard("Watch Controller", if (linked) "Connected via HMAC-SHA256" else "Pair your watch to control it")
-        val tabs = hrow()
-        listOf("twin" to "Status", "ota" to "Apps", "pair" to "Pair", "ipc" to "Logs").forEach { (id, lbl) ->
-            tabs.addView(btn(lbl, primary = watchTab == id) { watchTab = id; render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+        val c = card("Watch Controller")
+        val tr = hrow()
+        listOf("twin" to "Status", "ota" to "Apps", "pair" to "Pair", "ipc" to "IPC").forEach { (id, lbl) ->
+            tr.addView(if (watchTab == id) solidBtn(lbl) { watchTab = id; render() } else outlineBtn(lbl) { watchTab = id; render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
         }
-        c.addView(tabs, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-
+        c.addView(tr, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         when (watchTab) {
             "twin" -> {
                 if (tel != null) {
-                    gauge(c, "Watch Battery", "${tel.batteryPct}%", tel.batteryPct.coerceAtLeast(0), accent)
-                    gauge(c, "Watch Memory", "${tel.ramUsedMb}/${tel.ramTotalMb} MB", ((tel.ramUsedMb * 100) / tel.ramTotalMb.coerceAtLeast(1)), accent)
-                    c.addView(tv("View: ${tel.activeView}  ·  ${tel.processCount} procs  ·  ${tel.installedPkgCount} apps", 11f, muted))
-                    gap(c, 8)
-                } else {
-                    c.addView(tv(ctrl.lastAckLog, 11.5f, muted)); gap(c, 8)
-                }
-                fullBtn(c, "Refresh Watch Status", primary = true) { ctrl.sendCommand(CommandType.REQUEST_TELEMETRY) }
+                    gauge(c, "Battery", "${tel.batteryPct}%", tel.batteryPct.coerceAtLeast(0))
+                    gauge(c, "Memory", "${tel.ramUsedMb}/${tel.ramTotalMb} MB", ((tel.ramUsedMb * 100) / tel.ramTotalMb.coerceAtLeast(1)))
+                    c.addView(tv("View: ${tel.activeView} · ${tel.processCount} procs", 11.5f, muted)); gap(c, 8)
+                } else { c.addView(tv(ctrl.lastAckLog, 11.5f, muted)); gap(c, 8) }
+                fullBtn(c, "Refresh Telemetry", primary = true) { ctrl.sendCommand(CommandType.REQUEST_TELEMETRY) }
                 val r = hrow()
-                r.addView(btn("Ping") { ctrl.sendCommand(CommandType.PING_HAPTIC) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-                r.addView(btn("Lock") { ctrl.sendCommand(CommandType.LOCK_WATCH) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-                r.addView(btn("Unlock") { ctrl.sendCommand(CommandType.UNLOCK_WATCH) }, LinearLayout.LayoutParams(0, -2, 1f))
+                r.addView(outlineBtn("Ping") { ctrl.sendCommand(CommandType.PING_HAPTIC) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                r.addView(outlineBtn("Lock") { ctrl.sendCommand(CommandType.LOCK_WATCH) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+                r.addView(outlineBtn("Unlock") { ctrl.sendCommand(CommandType.UNLOCK_WATCH) }, LinearLayout.LayoutParams(0, -2, 1f))
                 c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-                val alertIn = input(c, "Send alert to watch", "All checks green")
-                fullBtn(c, "Send Notification") { ctrl.sendCommand(CommandType.PUSH_ALERT, mapOf("level" to "OPS", "msg" to alertIn.text.toString())) }
+                val msg = input(c, "Alert message", "System Optimal")
+                fullBtn(c, "Send Alert to Watch") { ctrl.sendCommand(CommandType.PUSH_ALERT, mapOf("level" to "OPS", "msg" to msg.text.toString())) }
                 fullBtn(c, "Lockdown Watch", dangerBtn = true) { ctrl.sendCommand(CommandType.PANIC_LOCKDOWN) }
             }
             "ota" -> ctrl.catalog.forEach { pkg ->
                 fullBtn(c, "Install ${pkg.name} v${pkg.version}") { ctrl.sendCommand(CommandType.INSTALL_PKG, mapOf("manifest" to pkg.encode())) }
             }
             "pair" -> {
-                c.addView(tv("Linked: $linked  ·  Pending: $pending  ·  Key: ${if (ctrl.hasSecret()) "Armed" else "None"}", 11.5f, muted))
-                gap(c, 8)
+                c.addView(tv("Linked: $linked · Pending: $pending · HMAC: ${if (ctrl.hasSecret()) "Armed" else "None"}", 11.5f, muted)); gap(c, 8)
                 if (pending) fullBtn(c, "Accept Watch Pairing", primary = true) { acceptWatch() }
                 if (linked) fullBtn(c, "Unpair Watch", dangerBtn = true) { revokeWatch() }
             }
             "ipc" -> {
                 codeBlock(c, ctrl.ipcLogs.take(20).joinToString("\n").ifBlank { "No IPC events yet." })
-                fullBtn(c, "Clear Log") { ctrl.ipcLogs.clear(); render() }
+                fullBtn(c, "Clear") { ctrl.ipcLogs.clear(); render() }
             }
         }
     }
@@ -838,34 +1162,28 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         ctrl.clearSecret(); render()
     }
 
-    // ---- 16. Packages ----
     private fun buildPackages() {
-        val c = windowCard("Packages", "${ctrl.kernel.listPackages().size} installed applications")
+        val c = card("Packages (${ctrl.kernel.listPackages().size})")
         ctrl.kernel.listPackages().forEach { p ->
-            val row = hrow().apply { background = box(surfaceBg, borderCol, 10); setPadding(dp(10), dp(8), dp(10), dp(8)) }
-            row.addView(OsIconView(this, p.id, iconTintFor(if (p.category == "SECOPS") "SEC" else "APP"), iconFgFor(if (p.category == "SECOPS") "SEC" else "APP")), LinearLayout.LayoutParams(dp(28), dp(28)))
-            val info = vcol().apply { setPadding(dp(10), 0, 0, 0) }
-            info.addView(tv("${p.name} · v${p.version}", 12f, fg, medium = true))
-            info.addView(tv(p.description, 10.5f, muted))
-            row.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-            c.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            c.addView(tv("${p.name} · v${p.version} — ${p.description}", 11.5f, fg))
+            gap(c, 6)
         }
     }
 
-    // ---- 17. Settings ----
     private fun buildSettings() {
-        val themeCard = windowCard("Appearance", "Kali-Dark, Minimal Light, Purple & Monochrome")
+        val t = card("Appearance")
         OsTheme.entries.forEach { th ->
-            fullBtn(themeCard, th.displayName, primary = ctrl.kernel.theme == th) {
+            fullBtn(t, th.displayName, primary = ctrl.kernel.theme == th) {
                 ctrl.kernel.setTheme(th, "phone")
                 ctrl.sendCommand(CommandType.SET_THEME, mapOf("theme" to th.id))
                 render()
             }
         }
-        val acct = windowCard("Account", "${AnishProtocol.OWNER_NAME}  ·  ${AnishProtocol.ORG_NAME}\n$authStatus")
-        val em = input(acct, "Email", cachedEmail)
-        val pw = input(acct, "Password", "", password = true)
-        fullBtn(acct, "Sign In", primary = true) {
+        val a = card("Account & Security")
+        a.addView(tv("${AnishProtocol.OWNER_NAME} · ${AnishProtocol.ORG_NAME}\n$authStatus", 11.5f, muted)); gap(a, 8)
+        val em = input(a, "Email", cachedEmail)
+        val pw = input(a, "Password", "", password = true)
+        fullBtn(a, "Sign In", primary = true) {
             executor.execute {
                 try {
                     val ses = auth.signIn(em.text.toString().trim(), pw.text.toString())
@@ -875,7 +1193,7 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
                 }
             }
         }
-        fullBtn(acct, "Sign Out") {
+        fullBtn(a, "Sign Out") {
             executor.execute { auth.signOut(); runOnUiThread { cachedEmail = ""; authStatus = "Signed out"; render() } }
         }
     }

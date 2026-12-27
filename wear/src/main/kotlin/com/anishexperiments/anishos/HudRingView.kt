@@ -11,7 +11,7 @@ import android.view.View
  * Minimalist Kali-Dark hairline bezel ring for round Wear OS displays.
  */
 class HudRingView(context: Context) : View(context) {
-    var accentColor: Int = Color.parseColor("#367BF0")
+    var accentColor: Int = Color.parseColor("#5EF2E8")
         set(value) { field = value; invalidate() }
     var batteryPct: Int = 80
         set(value) { field = value.coerceIn(0, 100); invalidate() }

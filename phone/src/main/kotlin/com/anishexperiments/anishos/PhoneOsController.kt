@@ -129,6 +129,10 @@ object PhoneOsController {
         observers.remove(o)
     }
 
+    fun persistVfs() {
+        runCatching { vault.putSecret(KEY_VFS, kernel.vfs.exportPersistableSnapshot()) }
+    }
+
     fun generateAndStoreSecret(): String {
         val secret = IpcSigner.generateSecretBase64()
         vault.putSecret(KEY_HMAC_SECRET, secret)

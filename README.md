@@ -1,6 +1,6 @@
-# AnishOS v2.1 (`AEGIS` · Kali-Dark Desktop Edition)
+# ANISH_OS v2.2 (Sovereign Edition)
 
-**AnishOS** is a dual-device, Android-Linux-backed **Guest Operating System** styled after the minimalist **Kali Linux (Kali-Dark Xfce)** desktop — clean sans-serif chrome, matte slate cards, subtle geometric wallpaper, flat vector app icons, smooth progress bars, and an optional **Minimal Light** theme — shipping standalone native OS applications across both **Wear OS** (`wear/`) and **Android Mother Phone** (`phone/`).
+**ANISH_OS** is a dual-device **Wear OS + Android** Operating System built in your exact **obsidian-carbon + luminous aqua-teal (`#5EF2E8`)** design language — featuring the **`SOVEREIGN MODULES`** sidebar (`Dashboard`, `Cockpit`, `Habits`, `Goals`, `Missions`, `Projects`, `Knowledge`, `Reflections`, `Notes`, `Finances`, `Analytics`, `Neural Audio`, `Knowledge Scan`) alongside every real system & defensive SecOps app.
 
 ## Built-in Native Applications (Standalone `.aapp` Modules)
 
