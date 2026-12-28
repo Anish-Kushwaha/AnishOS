@@ -22,9 +22,12 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -71,6 +74,7 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
     private var calcExpr = "0xFF * 4"
     private var calcOut = "DEC: 1020  ·  HEX: 0x3FC"
     private var activeScroll: ScrollView? = null
+    private var pendingTermScroll = false
     private val shellLog = ArrayList<String>().apply {
         add("┌──(anish㉿watch)-[~]")
         add("└─$ Type 'help' to begin.")
@@ -201,6 +205,7 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
         if (engine.kernel.locked && view != "lock" && view != "boot") engine.kernel.activeView = "lock"
         else {
             engine.kernel.activeView = view
+            if (view == "terminal" || view == "shell") pendingTermScroll = true
             if (engine.kernel.getPackage(view) != null) engine.kernel.spawnProcess(view, "ui")
         }
         render()
@@ -461,11 +466,40 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
         col.addView(tv("ID: 09-BX-BH", 6.8f, muted, mono = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
     }
 
+    private fun scrollActiveToBottom() {
+        val sv = activeScroll ?: return
+        val child = sv.getChildAt(0) ?: return
+        fun applyScroll() {
+            val maxY = (child.bottom + sv.paddingBottom - sv.height).coerceAtLeast(0)
+            sv.scrollTo(0, maxY)
+        }
+        if (sv.height == 0 || child.isLayoutRequested) {
+            sv.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+                override fun onGlobalLayout() {
+                    if (sv.viewTreeObserver.isAlive) {
+                        sv.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    }
+                    sv.post { applyScroll() }
+                }
+            })
+        } else {
+            sv.post { applyScroll() }
+        }
+    }
+
     private fun renderTerminal() {
         val col = page("Terminal")
-        cardText(col, shellLog.takeLast(12).joinToString("\n"), mono = true)
-        val cmdIn = input(col, "Enter command (help, ls, ps)")
-        fun exec(raw: String) {
+        val termOut = tv(shellLog.takeLast(12).joinToString("\n"), 7.4f, fg, mono = true).apply {
+            background = box(cardBg, borderCol, 12)
+            setPadding(dp(9), dp(7), dp(9), dp(7))
+            setTextIsSelectable(true)
+        }
+        col.addView(termOut, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+        val cmdIn = input(col, "Enter command (help, ls, ps)").apply {
+            imeOptions = EditorInfo.IME_ACTION_SEND
+        }
+        fun exec(rawInput: String, clearField: Boolean = false) {
+            val raw = rawInput.trim()
             if (raw.isBlank()) return
             val out = engine.kernel.shellExecutor?.invoke(raw) ?: engine.shell.execute(raw)
             if (out == "__CLEAR__") shellLog.clear()
@@ -474,9 +508,29 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
                 if (out.isNotBlank()) shellLog.add(out.take(360))
             }
             while (shellLog.size > 24) shellLog.removeAt(0)
-            render()
+            termOut.text = shellLog.takeLast(12).joinToString("\n")
+            if (clearField) cmdIn.text.clear()
+            scrollActiveToBottom()
         }
-        btn(col, "Run", primary = true) { exec(cmdIn.text.toString()) }
+        cmdIn.setOnEditorActionListener { _, actionId, event ->
+            val isSend = actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE
+            val isEnter = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
+            if (isSend || isEnter) {
+                exec(cmdIn.text.toString(), clearField = true)
+                true
+            } else {
+                false
+            }
+        }
+        cmdIn.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN) {
+                exec(cmdIn.text.toString(), clearField = true)
+                true
+            } else {
+                false
+            }
+        }
+        btn(col, "Run", primary = true) { exec(cmdIn.text.toString(), clearField = true) }
         val r = hrow()
         listOf("ps", "free", "ls /", "df").forEach { c ->
             val b = tv(c.substringBefore(" "), 7.8f, fg, true).apply {
@@ -486,6 +540,10 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
             r.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) })
         }
         col.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        if (pendingTermScroll) {
+            pendingTermScroll = false
+            scrollActiveToBottom()
+        }
     }
 
     private fun renderSysMon() {

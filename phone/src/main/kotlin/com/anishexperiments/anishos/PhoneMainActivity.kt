@@ -19,8 +19,12 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -106,6 +110,9 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     private var watchTab = "twin"
     private var clockTextView: TextView? = null
     private var focusTimerLabel: TextView? = null
+    private var termScrollView: ScrollView? = null
+    private var termOutputView: TextView? = null
+    private var pendingTermScroll = false
     private val clockTick = object : Runnable {
         override fun run() {
             clockTextView?.text = SimpleDateFormat("hh:mm:ss a", Locale.ROOT).format(Date())
@@ -298,7 +305,14 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         if (currentScreen == "terminal") {
             shellLines.add("[watch ${if (ack.ok) "ok" else "err"}] ${ack.output}")
             while (shellLines.size > 80) shellLines.removeAt(0)
-            render()
+            val tvOut = termOutputView
+            if (tvOut != null) {
+                tvOut.text = shellLines.joinToString("\n")
+                scrollTerminalToBottom(scrollPage = true)
+            } else {
+                pendingTermScroll = true
+                render()
+            }
         }
     }
 
@@ -327,7 +341,7 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         editingMission = false
         closeDrawer()
         if (ctrl.kernel.getPackage(id) != null) ctrl.kernel.spawnProcess(id, "ui")
-        pageScroll.scrollTo(0, 0)
+        if (id == "terminal") pendingTermScroll = true else pageScroll.scrollTo(0, 0)
         render()
     }
 
@@ -408,6 +422,8 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         if (isWideScreen()) buildSidebarContents(dockedSidebar)
         clockTextView = null
         focusTimerLabel = null
+        termScrollView = null
+        termOutputView = null
         contentMount.removeAllViews()
         when (currentScreen) {
             "dashboard" -> buildDashboard()
@@ -884,27 +900,125 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     }
 
     // ---- 4. Core OS & SecOps Apps ----
+    private fun scrollTerminalToBottom(scrollPage: Boolean = true) {
+        val sv = termScrollView ?: return
+        val tvOut = termOutputView ?: return
+        fun applyScroll() {
+            val targetY = (tvOut.bottom + sv.paddingBottom - sv.height).coerceAtLeast(0)
+            sv.scrollTo(0, targetY)
+            if (scrollPage) {
+                val pageChild = pageScroll.getChildAt(0)
+                if (pageChild != null) {
+                    val pageTarget = (pageChild.bottom + pageScroll.paddingBottom - pageScroll.height).coerceAtLeast(0)
+                    pageScroll.scrollTo(0, pageTarget)
+                }
+            }
+        }
+        if (sv.height == 0 || tvOut.isLayoutRequested) {
+            sv.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+                override fun onGlobalLayout() {
+                    if (sv.viewTreeObserver.isAlive) {
+                        sv.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                    }
+                    sv.post { applyScroll() }
+                }
+            })
+        } else {
+            sv.post { applyScroll() }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     private fun buildTerminal() {
         val c = card("Terminal")
         val mr = hrow()
-        mr.addView(if (shellTarget == "PHONE") solidBtn("Phone") { shellTarget = "PHONE"; render() } else outlineBtn("Phone") { shellTarget = "PHONE"; render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        mr.addView(if (shellTarget == "WATCH") solidBtn("Watch RPC") { shellTarget = "WATCH"; render() } else outlineBtn("Watch RPC") { shellTarget = "WATCH"; render() }, LinearLayout.LayoutParams(0, -2, 1f))
+        mr.addView(if (shellTarget == "PHONE") solidBtn("Phone") { shellTarget = "PHONE"; pendingTermScroll = true; render() } else outlineBtn("Phone") { shellTarget = "PHONE"; pendingTermScroll = true; render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        mr.addView(if (shellTarget == "WATCH") solidBtn("Watch RPC") { shellTarget = "WATCH"; pendingTermScroll = true; render() } else outlineBtn("Watch RPC") { shellTarget = "WATCH"; pendingTermScroll = true; render() }, LinearLayout.LayoutParams(0, -2, 1f))
         c.addView(mr, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
-        codeBlock(c, shellLines.takeLast(24).joinToString("\n"))
-        val cmdIn = input(c, "help, ls, ps, trash, calc, sec help")
-        fullBtn(c, "Run on $shellTarget", primary = true) {
+
+        val termScroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = true
+            isScrollbarFadingEnabled = false
+            background = box(termBg, borderCol, 8)
+            setOnTouchListener { v, event ->
+                v.parent?.requestDisallowInterceptTouchEvent(
+                    event.actionMasked != MotionEvent.ACTION_UP &&
+                        event.actionMasked != MotionEvent.ACTION_CANCEL
+                )
+                false
+            }
+        }
+        val termOut = tv(shellLines.joinToString("\n"), 11f, fg, mono = true).apply {
+            setPadding(dp(11), dp(10), dp(11), dp(10))
+            setTextIsSelectable(true)
+        }
+        termScroll.addView(termOut, FrameLayout.LayoutParams(-1, -2))
+        termScrollView = termScroll
+        termOutputView = termOut
+        val termHeight = dp(if (isWideScreen()) 300 else 240)
+        c.addView(termScroll, LinearLayout.LayoutParams(-1, termHeight).apply { bottomMargin = dp(8) })
+
+        val ctrlRow = hrow()
+        ctrlRow.addView(outlineBtn("↓ Bottom") { scrollTerminalToBottom(scrollPage = true) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        ctrlRow.addView(outlineBtn("Clear") {
+            shellLines.clear()
+            termOut.text = ""
+            termScroll.scrollTo(0, 0)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(ctrlRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val cmdIn = input(c, "help, ls, ps, trash, calc, sec help").apply {
+            imeOptions = EditorInfo.IME_ACTION_SEND
+        }
+        fun submitCommand() {
             val line = cmdIn.text.toString().trim()
-            if (line.isBlank()) return@fullBtn
+            if (line.isBlank()) return
+            cmdIn.text.clear()
             shellLines.add("┌──(anish㉿${if (shellTarget == "PHONE") "anish-os" else "watch"})-[~]\n└─$ $line")
+            while (shellLines.size > 80) shellLines.removeAt(0)
+            termOut.text = shellLines.joinToString("\n")
+            scrollTerminalToBottom(scrollPage = true)
             if (shellTarget == "PHONE") {
                 executor.execute {
                     val out = ctrl.shell.execute(line)
                     runOnUiThread {
                         if (out == "__CLEAR__") shellLines.clear() else if (out.isNotBlank()) shellLines.add(out)
-                        while (shellLines.size > 80) shellLines.removeAt(0); render()
+                        while (shellLines.size > 80) shellLines.removeAt(0)
+                        if (termOutputView === termOut) {
+                            termOut.text = shellLines.joinToString("\n")
+                            scrollTerminalToBottom(scrollPage = true)
+                        } else {
+                            pendingTermScroll = true
+                        }
                     }
                 }
-            } else { ctrl.sendCommand(CommandType.EXEC_SHELL, mapOf("cmd" to line)); render() }
+            } else {
+                ctrl.sendCommand(CommandType.EXEC_SHELL, mapOf("cmd" to line))
+            }
+        }
+        cmdIn.setOnEditorActionListener { _, actionId, event ->
+            val isSend = actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE
+            val isEnter = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
+            if (isSend || isEnter) {
+                submitCommand()
+                true
+            } else {
+                false
+            }
+        }
+        cmdIn.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN) {
+                submitCommand()
+                true
+            } else {
+                false
+            }
+        }
+        fullBtn(c, "Run on $shellTarget", primary = true) { submitCommand() }
+        if (pendingTermScroll) {
+            pendingTermScroll = false
+            scrollTerminalToBottom(scrollPage = true)
         }
     }
 
