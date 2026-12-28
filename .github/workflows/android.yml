@@ -36,7 +36,7 @@ concurrency:
 
 jobs:
   build-android:
-    name: Test OS core and build phone and watch APKs
+    name: Test core, lint, and build debug + release APKs
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -64,24 +64,65 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - name: Decode optional release keystore
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/anishos-release.jks"
+            echo "path=$RUNNER_TEMP/anishos-release.jks" >> "$GITHUB_OUTPUT"
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run core OS unit tests
         run: gradle --no-daemon :core-protocol:test :core-kernel:test :core-secops:test
 
-      - name: Assemble phone and watch debug packages
-        run: gradle --no-daemon :phone:assembleDebug :wear:assembleDebug
+      - name: Run Android Lint
+        run: gradle --no-daemon :phone:lintDebug :wear:lintDebug
 
-      - name: Upload phone companion APK
+      - name: Assemble debug and R8-shrunk release APKs
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle --no-daemon :phone:assembleDebug :wear:assembleDebug :phone:assembleRelease :wear:assembleRelease
+
+      - name: Generate SHA-256 checksums
+        run: |
+          mkdir -p dist-apks
+          cp phone/build/outputs/apk/debug/*.apk dist-apks/
+          cp wear/build/outputs/apk/debug/*.apk dist-apks/
+          cp phone/build/outputs/apk/release/*.apk dist-apks/
+          cp wear/build/outputs/apk/release/*.apk dist-apks/
+          (cd dist-apks && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Upload phone debug APK
         uses: actions/upload-artifact@v7
         with:
           name: AnishOS-Phone-debug
           path: phone/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
 
-      - name: Upload Wear OS APK
+      - name: Upload Wear OS debug APK
         uses: actions/upload-artifact@v7
         with:
           name: AnishOS-Wear-debug
           path: wear/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
+
+      - name: Upload release APKs and checksums
+        uses: actions/upload-artifact@v7
+        with:
+          name: AnishOS-Release-APKs
+          path: |
+            phone/build/outputs/apk/release/*.apk
+            wear/build/outputs/apk/release/*.apk
+            dist-apks/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30

@@ -72,6 +72,19 @@ class KernelTest {
         assertTrue(kernel.sovereign.getGoals().any { it.title == "Build Sovereign Watch" })
         kernel.sovereign.addFinance("Domain Renewal", 12.0, "EXPENSE")
         assertTrue(kernel.sovereign.netBalance() <= -12.0)
+
+        // VFS write size bound
+        val tooBig = "x".repeat(130 * 1024)
+        assertTrue(kernel.vfs.write("/home/anish/big.txt", tooBig).isFailure)
+
+        // PIN brute-force lockout after 5 failures
+        assertTrue(kernel.isDefaultPin())
+        kernel.changePin("4829").getOrThrow()
+        assertFalse(kernel.isDefaultPin())
+        repeat(5) { assertFalse(kernel.unlockWithPin("0000", nowMs = 10_000L)) }
+        assertTrue(kernel.pinLockoutRemainingSec(nowMs = 15_000L) > 0L)
+        assertFalse(kernel.unlockWithPin("4829", nowMs = 15_000L))
+        assertTrue(kernel.unlockWithPin("4829", nowMs = 45_000L))
     }
 
     @Test

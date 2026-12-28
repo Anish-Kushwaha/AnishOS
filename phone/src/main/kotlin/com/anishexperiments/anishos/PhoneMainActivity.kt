@@ -251,10 +251,23 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         render()
     }
 
+    override fun onPause() {
+        handler.removeCallbacks(clockTick)
+        persist()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        handler.removeCallbacks(clockTick)
+        handler.post(clockTick)
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(clockTick)
         focusTimer?.cancel()
         NeuralAudioPlayer.stop()
+        persist()
         ctrl.removeObserver(this)
         executor.shutdown()
         super.onDestroy()
@@ -522,25 +535,27 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         contentMount.addView(sub)
         gap(contentMount, 14)
 
-        // System Warning banner
+        // Live System Warning banner driven by real kernel/security posture
         val mission = ctrl.kernel.sovereign.getDailyMission()
+        val auditOk = ctrl.kernel.audit.verify().valid
+        val warningText = when {
+            !auditOk -> "AuditChain integrity check FAILED. Inspect Audit Log immediately."
+            ctrl.kernel.isDefaultPin() -> "Default vault PIN detected. Change PIN in Settings or Watch."
+            !ctrl.hasSecret() -> "Watch HMAC link not armed. Pair your watch in Watch Controller."
+            mission.isEmpty() -> "System drifting toward entropy. Take immediate action to restore order."
+            else -> "Active mission engaged. HMAC link & AuditChain integrity verified."
+        }
         val warnCard = hrow().apply {
             background = box(warnBg, warnBorder, 10)
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            setOnClickListener { openScreen("vulnaudit") }
+            setOnClickListener { openScreen(if (!auditOk) "auditlog" else if (!ctrl.hasSecret()) "watchctrl" else "vulnaudit") }
         }
         val iconBox = FrameLayout(this).apply { background = box(Color.parseColor("#3B1C18"), warnAccent, 8) }
         iconBox.addView(OsIconView(this, "warn", Color.TRANSPARENT, warnAccent), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
         warnCard.addView(iconBox, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(12) })
         val wc = vcol()
         wc.addView(tv("SYSTEM WARNING", 11.5f, warnAccent, medium = true))
-        wc.addView(
-            tv(
-                if (mission.isEmpty()) "System drifting toward entropy. Take immediate action to restore order."
-                else "Active mission engaged. Keep watch & AuditChain verified.",
-                11.5f, fg
-            )
-        )
+        wc.addView(tv(warningText, 11.5f, fg))
         warnCard.addView(wc, LinearLayout.LayoutParams(0, -2, 1f))
         contentMount.addView(warnCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
 
@@ -967,11 +982,33 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
             c.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true })
         } else {
             val active = selectedGalleryFile?.takeIf { it.exists() } ?: images.first()
-            BitmapFactory.decodeFile(active.absolutePath)?.let { bmp ->
+            val metaTv = tv("${active.name} · computing SHA-256…", 11f, muted, mono = true)
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(active.absolutePath, opts)
+            val maxDim = maxOf(opts.outWidth, opts.outHeight)
+            val sample = if (maxDim > 1080) (maxDim / 1080).coerceAtLeast(1) else 1
+            BitmapFactory.decodeFile(active.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })?.let { bmp ->
                 c.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true })
-                val sha = MessageDigest.getInstance("SHA-256").digest(active.readBytes()).joinToString("") { "%02x".format(it) }.take(24)
-                c.addView(tv("${active.name} · ${bmp.width}×${bmp.height} · SHA $sha…", 11f, muted, mono = true))
-                gap(c, 8)
+                gap(c, 6)
+            }
+            c.addView(metaTv)
+            gap(c, 8)
+            executor.execute {
+                val sha = runCatching {
+                    val md = MessageDigest.getInstance("SHA-256")
+                    active.inputStream().use { input ->
+                        val buf = ByteArray(8192)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            md.update(buf, 0, n)
+                        }
+                    }
+                    md.digest().joinToString("") { "%02x".format(it) }.take(24)
+                }.getOrDefault("err")
+                runOnUiThread {
+                    metaTv.text = "${active.name} · ${opts.outWidth}×${opts.outHeight} · ${active.length() / 1024}KB · SHA $sha…"
+                }
             }
             fullBtn(c, "Delete Image", dangerBtn = true) { active.delete(); selectedGalleryFile = null; render() }
             images.forEach { f -> fullBtn(c, f.name) { selectedGalleryFile = f; render() } }
@@ -983,8 +1020,19 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         val c = card("Browser")
         val urlIn = input(c, "https://...", browserUrl)
         val web = WebView(this).apply {
-            settings.javaScriptEnabled = browserJsEnabled; settings.domStorageEnabled = browserJsEnabled
-            webViewClient = WebViewClient(); webChromeClient = WebChromeClient(); setBackgroundColor(termBg)
+            settings.javaScriptEnabled = browserJsEnabled
+            settings.domStorageEnabled = browserJsEnabled
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                    val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                    return scheme != "https" && scheme != "http"
+                }
+            }
+            webChromeClient = WebChromeClient()
+            setBackgroundColor(termBg)
         }
         val row = hrow()
         row.addView(solidBtn("Go") {
@@ -1130,8 +1178,10 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
                 fullBtn(c, "Install ${pkg.name} v${pkg.version}") { ctrl.sendCommand(CommandType.INSTALL_PKG, mapOf("manifest" to pkg.encode())) }
             }
             "pair" -> {
-                c.addView(tv("Linked: $linked · Pending: $pending · HMAC: ${if (ctrl.hasSecret()) "Armed" else "None"}", 11.5f, muted)); gap(c, 8)
-                if (pending) fullBtn(c, "Accept Watch Pairing", primary = true) { acceptWatch() }
+                val reqAt = prefs.getLong(PhoneDataLayerService.KEY_REQUESTED_AT, 0L)
+                val stale = pending && (System.currentTimeMillis() - reqAt) > 10 * 60 * 1000L
+                c.addView(tv(if (stale) "Pending request expired — request pairing again on watch." else "Linked: $linked · Pending: $pending · HMAC: ${if (ctrl.hasSecret()) "Armed" else "None"}", 11.5f, if (stale) warnAccent else muted)); gap(c, 8)
+                if (pending && !stale) fullBtn(c, "Accept Watch Pairing", primary = true) { acceptWatch() }
                 if (linked) fullBtn(c, "Unpair Watch", dangerBtn = true) { revokeWatch() }
             }
             "ipc" -> {
@@ -1143,6 +1193,13 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
 
     private fun acceptWatch() {
         val prefs = getSharedPreferences(PhoneDataLayerService.PREFS, MODE_PRIVATE)
+        val reqAt = prefs.getLong(PhoneDataLayerService.KEY_REQUESTED_AT, 0L)
+        if ((System.currentTimeMillis() - reqAt) > 10 * 60 * 1000L) {
+            prefs.edit().putBoolean(PhoneDataLayerService.KEY_PENDING, false).remove(PhoneDataLayerService.KEY_PENDING_NODE).apply()
+            ctrl.logIpc("SEC: Expired stale pairing request (>10m)")
+            render()
+            return
+        }
         val nodeId = prefs.getString(PhoneDataLayerService.KEY_PENDING_NODE, null) ?: return
         val secret = ctrl.generateAndStoreSecret()
         Wearable.getMessageClient(this).sendMessage(nodeId, PhoneDataLayerService.LINK_ACCEPTED_PATH, secret.toByteArray(Charsets.UTF_8))
@@ -1178,6 +1235,27 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
                 ctrl.sendCommand(CommandType.SET_THEME, mapOf("theme" to th.id))
                 render()
             }
+        }
+        val pinCard = card("Vault PIN")
+        val pinStatus = tv(
+            if (ctrl.kernel.isDefaultPin()) "Warning: Using default PIN (2026). Update now." else "Custom vault PIN configured.",
+            11.5f,
+            if (ctrl.kernel.isDefaultPin()) warnAccent else accent
+        )
+        pinCard.addView(pinStatus)
+        gap(pinCard, 8)
+        val pinIn = input(pinCard, "New 4-8 digit PIN", "", password = true)
+        fullBtn(pinCard, "Update Vault PIN", primary = true) {
+            ctrl.kernel.changePin(pinIn.text.toString().trim(), "phone")
+                .onSuccess {
+                    persist()
+                    render()
+                    android.widget.Toast.makeText(this, "Vault PIN updated", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                .onFailure { err ->
+                    pinStatus.text = err.message ?: "PIN must be 4-8 digits"
+                    pinStatus.setTextColor(danger)
+                }
         }
         val a = card("Account & Security")
         a.addView(tv("${AnishProtocol.OWNER_NAME} · ${AnishProtocol.ORG_NAME}\n$authStatus", 11.5f, muted)); gap(a, 8)

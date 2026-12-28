@@ -1,24 +1,22 @@
-# ANISH_OS v2.2 (Sovereign Edition)
+# ANISH_OS v2.2.1 (Sovereign Production Edition)
 
-**ANISH_OS** is a dual-device **Wear OS + Android** Operating System built in your exact **obsidian-carbon + luminous aqua-teal (`#5EF2E8`)** design language — featuring the **`SOVEREIGN MODULES`** sidebar (`Dashboard`, `Cockpit`, `Habits`, `Goals`, `Missions`, `Projects`, `Knowledge`, `Reflections`, `Notes`, `Finances`, `Analytics`, `Neural Audio`, `Knowledge Scan`) alongside every real system & defensive SecOps app.
+**ANISH_OS** is a unified, production-hardened **Web + Android + Wear OS** Operating System designed in Anish Kushwaha's **obsidian (`#0F1419`) + luminous aqua-teal (`#5EF2E8`)** Sovereign aesthetic.
 
-## Built-in Native Applications (Standalone `.aapp` Modules)
+## Unified Modules
+- **Sovereign Life-OS Modules:** `Dashboard` (`Welcome, Anish.`, live `SYSTEM WARNING`, `Daily Mission`, `Active Goals`, quote footer), `Cockpit` (`FOCUS ENGINE`, `TASK RELAY`, offline synthesized `NEURAL AUDIO`, `KNOWLEDGE SCAN`, quick links), `Habits`, `Goals`, `Missions`, `Projects`, `Knowledge`, `Reflections`, `Notes`, `Finances`, and `Analytics`.
+- **Native OS & Defensive SecOps Apps (Phone + Watch):** `Terminal`, `Monitor`, `Files`, `Trash` (FreeDesktop Recycle Bin), `Gallery`, `Browser` (hardened WebView), `Editor`, `Calc`, `NetProbe` (authorized TCP discovery, max 64 ports), `VulnAudit` (defensive config & local host posture scanner), `CryptoLab`, `Audit Log` (SHA-256 hash-chained integrity), `Watch Controller` (HMAC-SHA256 Wear Data Layer hypervisor), `Packages`, and `Settings`.
+- **Web Control Center (`app/`, `lib/`):** Next.js 16 + Supabase RLS cloud sync (`sovereign_state`, `paired_devices`, `profiles`) with offline-first `localStorage` fallback, Web Audio `NEURAL AUDIO`, client-side `CryptoLab`, and `/api/health`.
 
-| Category | Apps |
-|---|---|
-| **System Core** | `Terminal` (POSIX shell with `|`, `>`, `>>`, `;`, `$VAR`, `.sh` scripts), `SysMon` (`htop` RAM/DSK/BAT meters + PID killer), `Files` (CRUD file manager over `AnishFS`), `Trash` (FreeDesktop-style Recycle Bin: restore & empty), `Packages` (`apkg`), `Settings` (5 Linux TTY themes, PIN vault, Supabase Auth) |
-| **Daily OS Apps** | `Gallery` (real device image import, preview, dims, SHA-256), `Browser` (embedded `WebView`, JS toggle, bookmarks, history, send URL to VulnAudit), `Editor` (`nano`-style text & `.sh` script editor/runner), `Notes` (markdown vault), `Calc` (`bc` arithmetic + DEC/HEX/BIN), `Clock` (live clock + focus timer) |
-| **Standalone SecOps Apps** | **`NetProbe`** (authorized single-host TCP discovery, max 64 ports, RTT + service labels + DNS), **`VulnAudit`** (defensive HTTP header/redirect/cookie/TLS scanner + local Android host posture audit), **`CryptoLab`** (SHA-256/512/MD5, Base64/Hex, JWT analyzer, entropy, RFC 6238 TOTP), **`AuditLog`** (SHA-256 hash-chained integrity verifier) |
-| **Control Plane** | **`WatchCtrl`** (Mother Phone master hypervisor over HMAC-SHA256 Wear Data Layer IPC: Watch Digital Twin, Ping/Lock/Unlock/Panic Lockdown, Alert Push, File Push, OTA `.aapp` deploy, IPC log, Pairing) |
-
-## Build & Test
+## Verification & Release Commands
 
 ```bash
+# Web quality gate
+npm run check
+
+# Core OS unit tests + Android lint + Debug & R8 Release APKs
 gradle --no-daemon :core-protocol:test :core-kernel:test :core-secops:test
-gradle --no-daemon :wear:assembleDebug :phone:assembleDebug
+gradle --no-daemon :phone:lintDebug :wear:lintDebug
+gradle --no-daemon :phone:assembleDebug :wear:assembleDebug :phone:assembleRelease :wear:assembleRelease
 ```
 
-## Security & Boundaries
-- **APK-hosted Guest OS:** Runs on stock Galaxy Watch / Pixel Watch and Android phones without root or bootloader unlock, reading real `/proc`, `/sys`, `/dev` metrics via `AndroidWatchHal` / `AndroidPhoneHal`.
-- **Authorized defensive tools only:** `NetProbe` and `VulnAudit` check explicitly entered authorized targets or the local device posture; no exploit payloads or stealth scanning.
-- **No secrets on the wrist:** Supabase and future AI keys remain on the Mother Phone inside Android Keystore.
+See [PRODUCTION.md](./PRODUCTION.md) for keystore signing secrets, Supabase migration steps, and hardware QA before cutting a `v*` release tag.

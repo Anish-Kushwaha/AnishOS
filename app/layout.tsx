@@ -1,12 +1,22 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+
 export const metadata: Metadata = {
-  title: "AnishOS — Your watch, reimagined",
-  description: "The companion dashboard for AnishOS on Wear OS.",
-  applicationName: "AnishOS",
+  title: "ANISH_OS — Sovereign Control Center",
+  description: "Personal Sovereign OS dashboard, cockpit, and Wear OS device controller by Anish Enterprises.",
+  applicationName: "ANISH_OS",
   icons: { icon: "/icon.svg" }
 };
-export const viewport: Viewport = { themeColor: "#050914", colorScheme: "dark" };
+
+export const viewport: Viewport = {
+  themeColor: "#0F1419",
+  colorScheme: "dark"
+};
+
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en"><body>{children}</body></html>;
+  return (
+    <html lang="en">
+      <body>{children}</body>
+    </html>
+  );
 }

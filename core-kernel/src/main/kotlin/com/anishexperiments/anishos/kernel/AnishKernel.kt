@@ -91,6 +91,12 @@ class AnishKernel(
     @Volatile var vaultPinHash: String = AuditChain.sha256Hex("2026")
     @Volatile var failedPinAttempts: Int = 0
         private set
+    @Volatile var pinLockoutUntilMs: Long = 0L
+        private set
+
+    fun isDefaultPin(): Boolean = vaultPinHash == AuditChain.sha256Hex("2026")
+    fun pinLockoutRemainingSec(nowMs: Long = System.currentTimeMillis()): Long =
+        ((pinLockoutUntilMs - nowMs) / 1000L).coerceAtLeast(0L)
 
     var shellExecutor: ((String) -> String)? = null
     var onFocusAction: ((String) -> Unit)? = null
@@ -115,6 +121,9 @@ class AnishKernel(
             vfs.importPersistableSnapshot(persistedVfsSnapshot)
             audit.reloadFromVfs()
             loadPersistedPackages()
+            vfs.read("/etc/shadow.hash").getOrNull()?.trim()?.takeIf { it.length == 64 }?.let {
+                vaultPinHash = it
+            }
             logBoot("[0.11] VFS   mounted AnishFS (restored snapshot)")
         } else {
             logBoot("[0.11] VFS   mounted AnishFS + Trash")
@@ -332,6 +341,9 @@ class AnishKernel(
     fun changePin(newPin: String, actor: String = "user"): Result<String> {
         if (!newPin.matches(Regex("\\d{4,8}"))) return Result.failure(IllegalArgumentException("PIN must be 4-8 digits"))
         vaultPinHash = AuditChain.sha256Hex(newPin)
+        failedPinAttempts = 0
+        pinLockoutUntilMs = 0L
+        vfs.write("/etc/shadow.hash", vaultPinHash, mode = "0600", owner = "root")
         audit.record(actor, "sec.pin.changed", "length=${newPin.length}")
         return Result.success("PIN updated")
     }
@@ -364,9 +376,15 @@ class AnishKernel(
         host.onStateChanged()
     }
 
-    fun unlockWithPin(pin: String): Boolean {
+    fun unlockWithPin(pin: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (nowMs < pinLockoutUntilMs) {
+            audit.record("unknown", "sec.unlock.locked_out", "remaining=${pinLockoutRemainingSec(nowMs)}s")
+            host.vibrateHaptic("ERROR")
+            return false
+        }
         return if (AuditChain.sha256Hex(pin) == vaultPinHash) {
             failedPinAttempts = 0
+            pinLockoutUntilMs = 0L
             locked = false
             if (runLevel == RunLevel.LOCKDOWN) runLevel = RunLevel.NORMAL
             activeView = "home"
@@ -376,7 +394,12 @@ class AnishKernel(
             true
         } else {
             failedPinAttempts += 1
-            audit.record("unknown", "sec.unlock.failed", "attempt=$failedPinAttempts")
+            if (failedPinAttempts >= 5) {
+                pinLockoutUntilMs = nowMs + 30_000L
+                audit.record("unknown", "sec.unlock.lockout", "cooldown=30s attempts=$failedPinAttempts")
+            } else {
+                audit.record("unknown", "sec.unlock.failed", "attempt=$failedPinAttempts")
+            }
             host.vibrateHaptic("ERROR")
             false
         }

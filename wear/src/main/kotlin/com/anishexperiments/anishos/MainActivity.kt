@@ -132,11 +132,26 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
         if (savedInstanceState == null && engine.kernel.uptimeSec() < 4L) renderBoot() else render()
     }
 
+    override fun onPause() {
+        tickRunnable?.let { handler.removeCallbacks(it) }
+        engine.persistVfs()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        tickRunnable?.let {
+            handler.removeCallbacks(it)
+            handler.postDelayed(it, 15_000L)
+        }
+    }
+
     override fun onDestroy() {
         tickRunnable?.let { handler.removeCallbacks(it) }
         handler.removeCallbacks(hideToast)
         focusTimer?.cancel()
         worker.shutdown()
+        engine.persistVfs()
         engine.removeObserver(this)
         super.onDestroy()
     }
@@ -344,7 +359,7 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
         listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("C", "0", "OK")).forEach { row ->
             val r = hrow()
             row.forEach { k ->
-                val b = tv(k, 9.5f, if (k == "OK") Color.WHITE else fg, true).apply {
+                val b = tv(k, 9.5f, if (k == "OK") accentText else fg, true).apply {
                     gravity = Gravity.CENTER
                     background = box(if (k == "OK") accent else surfaceBg, if (k == "OK") accent else borderCol, 16)
                     setPadding(0, dp(5), 0, dp(5))
@@ -352,10 +367,18 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
                         when (k) {
                             "C" -> pinBuffer = ""
                             "OK" -> {
-                                if (engine.kernel.unlockWithPin(pinBuffer)) { pinBuffer = ""; toast("Unlocked") }
-                                else { pinBuffer = ""; toast("Wrong PIN") }
+                                val rem = engine.kernel.pinLockoutRemainingSec()
+                                if (rem > 0L) {
+                                    pinBuffer = ""; toast("Locked ${rem}s")
+                                } else if (engine.kernel.unlockWithPin(pinBuffer)) {
+                                    pinBuffer = ""; toast("Unlocked")
+                                } else {
+                                    val newRem = engine.kernel.pinLockoutRemainingSec()
+                                    pinBuffer = ""
+                                    toast(if (newRem > 0L) "Locked ${newRem}s" else "Wrong PIN")
+                                }
                             }
-                            else -> if (pinBuffer.length < 4) pinBuffer += k
+                            else -> if (pinBuffer.length < 8) pinBuffer += k
                         }
                         render()
                     }
@@ -555,9 +578,13 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
             col.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         } else {
             files.take(6).forEach { f ->
-                BitmapFactory.decodeFile(f.absolutePath)?.let { bmp ->
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(f.absolutePath, opts)
+                val maxDim = maxOf(opts.outWidth, opts.outHeight)
+                val sample = if (maxDim > 360) (maxDim / 360).coerceAtLeast(1) else 1
+                BitmapFactory.decodeFile(f.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })?.let { bmp ->
                     col.addView(ImageView(this).apply { setImageBitmap(bmp); adjustViewBounds = true }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
-                    cardText(col, "${f.name} · ${bmp.width}×${bmp.height}")
+                    cardText(col, "${f.name} · ${opts.outWidth}×${opts.outHeight}")
                 }
             }
         }
@@ -567,10 +594,25 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
     private fun renderBrowser() {
         val col = page("Browser")
         val urlIn = input(col, "https://...", "https://anishkushwaha.co.in")
-        val web = WebView(this).apply { settings.javaScriptEnabled = false; webViewClient = WebViewClient(); setBackgroundColor(cardBg) }
+        val web = WebView(this).apply {
+            settings.javaScriptEnabled = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                    val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                    return scheme != "https" && scheme != "http"
+                }
+            }
+            setBackgroundColor(cardBg)
+        }
         btn(col, "Open", primary = true) {
             val raw = urlIn.text.toString().trim()
-            if (raw.isNotEmpty()) web.loadUrl(if (raw.startsWith("http")) raw else "https://$raw")
+            if (raw.isNotEmpty()) {
+                val safeUrl = if (raw.startsWith("https://") || raw.startsWith("http://")) raw else "https://$raw"
+                web.loadUrl(safeUrl)
+            }
         }
         col.addView(web, LinearLayout.LayoutParams(-1, dp(160)).apply { bottomMargin = dp(6) })
         runCatching { web.loadUrl("https://anishkushwaha.co.in") }

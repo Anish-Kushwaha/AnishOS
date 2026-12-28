@@ -119,8 +119,14 @@ class AnishVfs {
     fun write(path: String, content: String, cwd: String = "/", mode: String = "0644", owner: String = "anish"): Result<String> {
         val norm = normalize(path, cwd)
         if (isVirtualMount(norm)) return Result.failure(IllegalStateException("Cannot write to virtual kernel mount: $norm"))
+        if (content.toByteArray(Charsets.UTF_8).size > 128 * 1024) {
+            return Result.failure(IllegalArgumentException("File exceeds 128 KB AnishFS limit: $norm"))
+        }
         val existing = nodes[norm]
         if (existing?.readOnly == true) return Result.failure(SecurityException("Read-only file: $norm"))
+        if (existing == null && nodes.size >= 500) {
+            return Result.failure(IllegalStateException("AnishFS inode limit reached (500 files)"))
+        }
         ensureParentDirs(norm)
         nodes[norm] = VfsNode(norm, content, mode = existing?.mode ?: mode, owner = existing?.owner ?: owner, readOnly = false)
         return Result.success(norm)
