@@ -2,6 +2,8 @@ package com.anishexperiments.anishos
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
@@ -17,7 +19,12 @@ import android.os.Bundle
 import android.os.CountDownTimer
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -36,6 +43,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.anishexperiments.anishos.kernel.AnishShell
 import com.anishexperiments.anishos.kernel.CalcEngine
 import com.anishexperiments.anishos.protocol.AnishProtocol
 import com.anishexperiments.anishos.protocol.CommandAck
@@ -84,6 +92,7 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     private lateinit var topStatus: TextView
     private lateinit var contentMount: LinearLayout
     private lateinit var pageScroll: ScrollView
+    private lateinit var terminalHost: FrameLayout
 
     private var currentScreen = "dashboard"
     private var editingMission = false
@@ -112,7 +121,16 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     private var focusTimerLabel: TextView? = null
     private var termScrollView: ScrollView? = null
     private var termOutputView: TextView? = null
+    private var termStatusView: TextView? = null
+    private var termPromptLabel: TextView? = null
     private var pendingTermScroll = false
+    private var termFontSize = 11f
+    private var termSearchOpen = false
+    private var termFilter = ""
+    private val termCmdHistory = ArrayList<String>()
+    private var termHistIdx = -1
+    private var termDraft = ""
+    private var lastImeBottom = 0
     private val clockTick = object : Runnable {
         override fun run() {
             clockTextView?.text = SimpleDateFormat("hh:mm:ss a", Locale.ROOT).format(Date())
@@ -178,6 +196,7 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         ctrl.addObserver(this)
         sessionStore = SecureSessionStore(this)
         auth = PhoneAuthRepository(sessionStore)
+        termFontSize = getSharedPreferences("anishos_ui", MODE_PRIVATE).getFloat("term_font", 11f).coerceIn(9f, 16f)
 
         rootFrame = FrameLayout(this)
         wallpaper = KaliWallpaperView(this)
@@ -186,8 +205,15 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         val insetWrap = FrameLayout(this).apply {
             setOnApplyWindowInsetsListener { v, insets ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val b = insets.getInsets(WindowInsets.Type.systemBars())
-                    v.setPadding(b.left, b.top, b.right, b.bottom)
+                    val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    val ime = insets.getInsets(WindowInsets.Type.ime())
+                    v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+                    if (ime.bottom != lastImeBottom) {
+                        lastImeBottom = ime.bottom
+                        if (currentScreen == "terminal") {
+                            v.post { scrollTerminalToBottom(scrollPage = false) }
+                        }
+                    }
                 } else {
                     @Suppress("DEPRECATION")
                     v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
@@ -234,6 +260,9 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         contentMount = vcol()
         pageScroll.addView(contentMount)
         rightCol.addView(pageScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        terminalHost = FrameLayout(this).apply { visibility = View.GONE }
+        rightCol.addView(terminalHost, LinearLayout.LayoutParams(-1, 0, 1f))
 
         shellRow.addView(rightCol, LinearLayout.LayoutParams(0, -1, 1f))
         insetWrap.addView(shellRow, FrameLayout.LayoutParams(-1, -1))
@@ -304,11 +333,10 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     override fun onAckReceived(ack: CommandAck) = runOnUiThread {
         if (currentScreen == "terminal") {
             shellLines.add("[watch ${if (ack.ok) "ok" else "err"}] ${ack.output}")
-            while (shellLines.size > 80) shellLines.removeAt(0)
-            val tvOut = termOutputView
-            if (tvOut != null) {
-                tvOut.text = shellLines.joinToString("\n")
-                scrollTerminalToBottom(scrollPage = true)
+            while (shellLines.size > 200) shellLines.removeAt(0)
+            if (termOutputView != null) {
+                refreshTerminalOutput()
+                scrollTerminalToBottom(scrollPage = false)
             } else {
                 pendingTermScroll = true
                 render()
@@ -424,6 +452,18 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         focusTimerLabel = null
         termScrollView = null
         termOutputView = null
+        termStatusView = null
+        termPromptLabel = null
+        if (currentScreen == "terminal") {
+            pageScroll.visibility = View.GONE
+            terminalHost.visibility = View.VISIBLE
+            terminalHost.removeAllViews()
+            buildTerminal()
+            return
+        }
+        terminalHost.visibility = View.GONE
+        terminalHost.removeAllViews()
+        pageScroll.visibility = View.VISIBLE
         contentMount.removeAllViews()
         when (currentScreen) {
             "dashboard" -> buildDashboard()
@@ -900,13 +940,46 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     }
 
     // ---- 4. Core OS & SecOps Apps ----
-    private fun scrollTerminalToBottom(scrollPage: Boolean = true) {
+    private fun formatTerminalText(entries: List<String>, filter: String): Pair<CharSequence, Int> {
+        val rawLines = entries.flatMap { it.lines() }
+        val filtered = if (filter.isBlank()) rawLines else rawLines.filter { it.contains(filter, ignoreCase = true) }
+        val ssb = SpannableStringBuilder()
+        filtered.forEachIndexed { idx, line ->
+            if (idx > 0) ssb.append('\n')
+            val start = ssb.length
+            ssb.append(line)
+            val low = line.lowercase()
+            val col = when {
+                line.startsWith("┌──(") || line.startsWith("└─$") || line.startsWith("$ ") -> accent
+                low.contains("command not found") || low.contains("err]") || low.contains("error") ||
+                    low.contains("denied") || low.contains("tampered") || low.contains("invalid") ||
+                    low.contains("not found") || low.startsWith("usage:") -> warnAccent
+                low.contains("[watch ok]") || low.contains("audit ok") || low.contains("-> wrote") ||
+                    low.contains("copied ->") || low.contains("restored ->") || low.startsWith("[saved]") -> accent
+                else -> fg
+            }
+            ssb.setSpan(ForegroundColorSpan(col), start, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return ssb to filtered.size
+    }
+
+    private fun refreshTerminalOutput() {
+        val tvOut = termOutputView ?: return
+        val (styled, count) = formatTerminalText(shellLines, termFilter)
+        tvOut.setText(styled, TextView.BufferType.SPANNABLE)
+        val where = if (shellTarget == "PHONE") "anish-os:${ctrl.shell.shortCwd()}" else "watch-rpc"
+        val filterNote = if (termFilter.isNotBlank()) " · filter='$termFilter'" else ""
+        termStatusView?.text = "$where · $count lines · ${termFontSize.toInt()}sp$filterNote"
+        termPromptLabel?.text = if (shellTarget == "PHONE") "${ctrl.shell.shortCwd()} $" else "watch $"
+    }
+
+    private fun scrollTerminalToBottom(scrollPage: Boolean = false) {
         val sv = termScrollView ?: return
         val tvOut = termOutputView ?: return
         fun applyScroll() {
             val targetY = (tvOut.bottom + sv.paddingBottom - sv.height).coerceAtLeast(0)
             sv.scrollTo(0, targetY)
-            if (scrollPage) {
+            if (scrollPage && pageScroll.visibility == View.VISIBLE) {
                 val pageChild = pageScroll.getChildAt(0)
                 if (pageChild != null) {
                     val pageTarget = (pageChild.bottom + pageScroll.paddingBottom - pageScroll.height).coerceAtLeast(0)
@@ -928,66 +1001,255 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun buildTerminal() {
-        val c = card("Terminal")
-        val mr = hrow()
-        mr.addView(if (shellTarget == "PHONE") solidBtn("Phone") { shellTarget = "PHONE"; pendingTermScroll = true; render() } else outlineBtn("Phone") { shellTarget = "PHONE"; pendingTermScroll = true; render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        mr.addView(if (shellTarget == "WATCH") solidBtn("Watch RPC") { shellTarget = "WATCH"; pendingTermScroll = true; render() } else outlineBtn("Watch RPC") { shellTarget = "WATCH"; pendingTermScroll = true; render() }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(mr, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val root = vcol().apply {
+            setPadding(dp(10), dp(8), dp(10), dp(6))
+        }
 
+        // Row 1: Target mode switch (Phone vs Watch RPC)
+        val modeRow = hrow()
+        fun modePill(label: String, active: Boolean, onClick: () -> Unit): TextView =
+            tv(label, 11f, if (active) accentText else fg, medium = true).apply {
+                gravity = Gravity.CENTER
+                background = box(if (active) accent else surfaceBg, if (active) accent else borderCol, 8)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                setOnClickListener { onClick() }
+            }
+        modeRow.addView(
+            modePill("Phone Shell", shellTarget == "PHONE") {
+                shellTarget = "PHONE"; pendingTermScroll = true; render()
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) }
+        )
+        modeRow.addView(
+            modePill("Watch RPC", shellTarget == "WATCH") {
+                shellTarget = "WATCH"; pendingTermScroll = true; render()
+            },
+            LinearLayout.LayoutParams(0, -2, 1f)
+        )
+        root.addView(modeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
+        // Row 2: Compact scrollable action toolbar (Find, Copy, Save, A-, A+, Bottom, Clear)
+        fun miniPill(label: String, active: Boolean = false, onClick: () -> Unit): TextView =
+            tv(label, 10.5f, if (active) accent else fg, medium = true).apply {
+                gravity = Gravity.CENTER
+                background = box(if (active) accentSoft else surfaceBg, if (active) borderGlow else borderCol, 7)
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                setOnClickListener { onClick() }
+            }
+
+        val actionScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val actionRow = hrow()
+        actionRow.addView(miniPill(if (termSearchOpen) "Find ×" else "Find", active = termSearchOpen) {
+            termSearchOpen = !termSearchOpen
+            if (!termSearchOpen) termFilter = ""
+            pendingTermScroll = true
+            render()
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        actionRow.addView(miniPill("Copy") {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("ANISH_OS Terminal", shellLines.joinToString("\n")))
+            android.widget.Toast.makeText(this@PhoneMainActivity, "Copied terminal output", android.widget.Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        actionRow.addView(miniPill("Save") {
+            val ts = SimpleDateFormat("HHmmss", Locale.ROOT).format(Date())
+            val path = "/home/anish/term-$ts.log"
+            ctrl.kernel.vfs.write(path, shellLines.joinToString("\n"))
+                .onSuccess {
+                    persist()
+                    shellLines.add("[saved] -> $path")
+                    while (shellLines.size > 200) shellLines.removeAt(0)
+                    refreshTerminalOutput()
+                    scrollTerminalToBottom()
+                }
+                .onFailure {
+                    android.widget.Toast.makeText(this@PhoneMainActivity, it.message ?: "Save failed", android.widget.Toast.LENGTH_SHORT).show()
+                }
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        actionRow.addView(miniPill("A-") {
+            termFontSize = (termFontSize - 1f).coerceAtLeast(9f)
+            getSharedPreferences("anishos_ui", MODE_PRIVATE).edit().putFloat("term_font", termFontSize).apply()
+            termOutputView?.textSize = termFontSize
+            refreshTerminalOutput()
+            scrollTerminalToBottom()
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        actionRow.addView(miniPill("A+") {
+            termFontSize = (termFontSize + 1f).coerceAtMost(16f)
+            getSharedPreferences("anishos_ui", MODE_PRIVATE).edit().putFloat("term_font", termFontSize).apply()
+            termOutputView?.textSize = termFontSize
+            refreshTerminalOutput()
+            scrollTerminalToBottom()
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        actionRow.addView(miniPill("↓ End") { scrollTerminalToBottom() }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        actionRow.addView(miniPill("Clear") {
+            shellLines.clear()
+            termFilter = ""
+            refreshTerminalOutput()
+            termScrollView?.scrollTo(0, 0)
+        }, LinearLayout.LayoutParams(-2, -2))
+        actionScroll.addView(actionRow)
+        root.addView(actionScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
+        // Optional live transcript search/filter bar
+        if (termSearchOpen) {
+            val filterIn = EditText(this).apply {
+                hint = "Filter output (error, ip, pid, text)..."
+                setText(termFilter)
+                setHintTextColor(muted); setTextColor(fg); textSize = 11.5f; setSingleLine(true)
+                background = box(termBg, borderGlow, 8)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                        termFilter = s?.toString().orEmpty()
+                        refreshTerminalOutput()
+                    }
+                    override fun afterTextChanged(s: Editable?) {}
+                })
+            }
+            root.addView(filterIn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        }
+
+        // Flex ScrollView: automatically fills screen when keyboard closed & shrinks cleanly above keyboard when open!
         val termScroll = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = true
             isScrollbarFadingEnabled = false
-            background = box(termBg, borderCol, 8)
-            setOnTouchListener { v, event ->
-                v.parent?.requestDisallowInterceptTouchEvent(
-                    event.actionMasked != MotionEvent.ACTION_UP &&
-                        event.actionMasked != MotionEvent.ACTION_CANCEL
-                )
-                false
-            }
+            background = box(termBg, borderCol, 10)
         }
-        val termOut = tv(shellLines.joinToString("\n"), 11f, fg, mono = true).apply {
-            setPadding(dp(11), dp(10), dp(11), dp(10))
+        val termOut = TextView(this).apply {
+            textSize = termFontSize
+            setTextColor(fg)
+            typeface = Typeface.MONOSPACE
+            includeFontPadding = false
+            setLineSpacing(dp(1).toFloat(), 1.08f)
+            setPadding(dp(10), dp(9), dp(10), dp(9))
             setTextIsSelectable(true)
         }
         termScroll.addView(termOut, FrameLayout.LayoutParams(-1, -2))
         termScrollView = termScroll
         termOutputView = termOut
-        val termHeight = dp(if (isWideScreen()) 300 else 240)
-        c.addView(termScroll, LinearLayout.LayoutParams(-1, termHeight).apply { bottomMargin = dp(8) })
+        root.addView(termScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(4) })
 
-        val ctrlRow = hrow()
-        ctrlRow.addView(outlineBtn("↓ Bottom") { scrollTerminalToBottom(scrollPage = true) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-        ctrlRow.addView(outlineBtn("Clear") {
-            shellLines.clear()
-            termOut.text = ""
-            termScroll.scrollTo(0, 0)
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(ctrlRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        // Status micro-strip
+        val statusTv = tv("", 9.5f, muted, mono = true)
+        termStatusView = statusTv
+        root.addView(statusTv, LinearLayout.LayoutParams(-1, -2).apply {
+            leftMargin = dp(2); bottomMargin = dp(4)
+        })
 
-        val cmdIn = input(c, "help, ls, ps, trash, calc, sec help").apply {
-            imeOptions = EditorInfo.IME_ACTION_SEND
+        // Live autocomplete suggestion chips (auto-hides when empty)
+        val suggestScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
         }
-        fun submitCommand() {
-            val line = cmdIn.text.toString().trim()
+        val suggestRow = hrow()
+        suggestScroll.addView(suggestRow)
+        root.addView(suggestScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+
+        // Inline command input bar (ALWAYS visible directly above the keyboard!)
+        val promptBox = hrow().apply {
+            background = box(termBg, borderGlow, 10)
+            setPadding(dp(10), dp(4), dp(6), dp(4))
+        }
+        val promptLbl = tv(if (shellTarget == "PHONE") "${ctrl.shell.shortCwd()} $" else "watch $", 11.5f, accent, medium = true, mono = true)
+        termPromptLabel = promptLbl
+        promptBox.addView(promptLbl, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+
+        val cmdIn = EditText(this).apply {
+            hint = "type command (help, neofetch)..."
+            setHintTextColor(muted)
+            setTextColor(fg)
+            textSize = 13f
+            typeface = Typeface.MONOSPACE
+            setSingleLine(true)
+            background = null
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            setPadding(0, dp(7), dp(4), dp(7))
+            if (termDraft.isNotEmpty()) {
+                setText(termDraft)
+                setSelection(termDraft.length)
+            }
+        }
+        promptBox.addView(cmdIn, LinearLayout.LayoutParams(0, -2, 1f))
+
+        fun getCompletions(raw: String): List<String> =
+            if (shellTarget == "PHONE") ctrl.shell.complete(raw)
+            else {
+                val tok = raw.substringAfterLast(" ")
+                AnishShell.BUILTIN_COMMANDS.filter { it.startsWith(tok, ignoreCase = true) }.take(8)
+            }
+
+        fun applyCompletion(choice: String) {
+            val cur = cmdIn.text.toString()
+            val prefix = if (cur.contains(" ")) cur.substringBeforeLast(" ") + " " else ""
+            val suffix = if (choice.endsWith("/")) "" else " "
+            val next = "$prefix$choice$suffix"
+            cmdIn.setText(next)
+            cmdIn.setSelection(next.length)
+        }
+
+        fun updateSuggestions(raw: String) {
+            suggestRow.removeAllViews()
+            val trimmed = raw.trimStart()
+            if (trimmed.isEmpty()) {
+                suggestScroll.visibility = View.GONE
+                return
+            }
+            val matches = getCompletions(raw)
+            if (matches.isEmpty()) {
+                suggestScroll.visibility = View.GONE
+                return
+            }
+            matches.forEach { m ->
+                val chip = tv(m, 10f, accent, medium = true, mono = true).apply {
+                    background = box(accentSoft, borderGlow, 6)
+                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                    setOnClickListener { applyCompletion(m) }
+                }
+                suggestRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+            }
+            suggestScroll.visibility = View.VISIBLE
+        }
+
+        cmdIn.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                termDraft = s?.toString().orEmpty()
+                updateSuggestions(termDraft)
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        fun submitCommand(overrideLine: String? = null) {
+            val line = (overrideLine ?: cmdIn.text.toString()).trim()
             if (line.isBlank()) return
-            cmdIn.text.clear()
-            shellLines.add("┌──(anish㉿${if (shellTarget == "PHONE") "anish-os" else "watch"})-[~]\n└─$ $line")
-            while (shellLines.size > 80) shellLines.removeAt(0)
-            termOut.text = shellLines.joinToString("\n")
-            scrollTerminalToBottom(scrollPage = true)
+            if (termCmdHistory.lastOrNull() != line) {
+                termCmdHistory.add(line)
+                if (termCmdHistory.size > 60) termCmdHistory.removeAt(0)
+            }
+            termHistIdx = -1
+            if (overrideLine == null) {
+                termDraft = ""
+                cmdIn.text.clear()
+            }
+            val hostTag = if (shellTarget == "PHONE") "anish-os" else "watch"
+            val dirTag = if (shellTarget == "PHONE") ctrl.shell.shortCwd() else "~"
+            shellLines.add("┌──(anish㉿$hostTag)-[$dirTag]\n└─$ $line")
+            while (shellLines.size > 200) shellLines.removeAt(0)
+            refreshTerminalOutput()
+            scrollTerminalToBottom()
             if (shellTarget == "PHONE") {
                 executor.execute {
                     val out = ctrl.shell.execute(line)
                     runOnUiThread {
-                        if (out == "__CLEAR__") shellLines.clear() else if (out.isNotBlank()) shellLines.add(out)
-                        while (shellLines.size > 80) shellLines.removeAt(0)
+                        if (out == "__CLEAR__") shellLines.clear()
+                        else if (out.isNotBlank()) shellLines.add(out)
+                        while (shellLines.size > 200) shellLines.removeAt(0)
                         if (termOutputView === termOut) {
-                            termOut.text = shellLines.joinToString("\n")
-                            scrollTerminalToBottom(scrollPage = true)
+                            refreshTerminalOutput()
+                            scrollTerminalToBottom()
                         } else {
                             pendingTermScroll = true
                         }
@@ -997,29 +1259,90 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
                 ctrl.sendCommand(CommandType.EXEC_SHELL, mapOf("cmd" to line))
             }
         }
+
+        val runBtn = tv("▸", 15f, accentText, medium = true).apply {
+            gravity = Gravity.CENTER
+            background = box(accent, accent, 8)
+            setOnClickListener { submitCommand() }
+        }
+        promptBox.addView(runBtn, LinearLayout.LayoutParams(dp(36), dp(32)))
+
+        // Quick command & history bar sits neatly right above the inline prompt
+        val quickScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val quickRow = hrow()
+        fun qChip(label: String, accentStyle: Boolean = false, onClick: () -> Unit): TextView =
+            tv(label, 10f, if (accentStyle) accent else fg, medium = true, mono = true).apply {
+                background = box(if (accentStyle) accentSoft else surfaceBg, if (accentStyle) borderGlow else borderCol, 6)
+                setPadding(dp(8), dp(5), dp(8), dp(5))
+                setOnClickListener { onClick() }
+            }
+        quickRow.addView(qChip("↑", accentStyle = true) {
+            if (termCmdHistory.isNotEmpty()) {
+                termHistIdx = if (termHistIdx == -1) termCmdHistory.lastIndex else (termHistIdx - 1).coerceAtLeast(0)
+                val v = termCmdHistory[termHistIdx]
+                cmdIn.setText(v); cmdIn.setSelection(v.length)
+            }
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        quickRow.addView(qChip("↓", accentStyle = true) {
+            if (termHistIdx != -1) {
+                termHistIdx += 1
+                if (termHistIdx > termCmdHistory.lastIndex) {
+                    termHistIdx = -1; cmdIn.text.clear()
+                } else {
+                    val v = termCmdHistory[termHistIdx]
+                    cmdIn.setText(v); cmdIn.setSelection(v.length)
+                }
+            }
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        quickRow.addView(qChip("Tab", accentStyle = true) {
+            val matches = getCompletions(cmdIn.text.toString())
+            if (matches.size == 1) {
+                applyCompletion(matches[0])
+            } else if (matches.size > 1) {
+                val lcp = matches.reduce { acc, s -> acc.commonPrefixWith(s, ignoreCase = true) }
+                val cur = cmdIn.text.toString()
+                val curTok = cur.substringAfterLast(" ")
+                if (lcp.length > curTok.length) {
+                    val prefix = if (cur.contains(" ")) cur.substringBeforeLast(" ") + " " else ""
+                    val next = "$prefix$lcp"
+                    cmdIn.setText(next); cmdIn.setSelection(next.length)
+                }
+                updateSuggestions(cmdIn.text.toString())
+            }
+        }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        listOf("help", "neofetch", "ls -l", "tree", "ps", "free", "df", "audit verify", "sec help", "cal", "history").forEach { cmd ->
+            quickRow.addView(qChip(cmd) { submitCommand(cmd) }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        }
+        listOf("|", ">", "/", "-").forEach { sym ->
+            quickRow.addView(qChip(sym) {
+                val next = cmdIn.text.toString() + (if (sym == "|" || sym == ">") " $sym " else sym)
+                cmdIn.setText(next); cmdIn.setSelection(next.length)
+            }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) })
+        }
+        quickScroll.addView(quickRow)
+        root.addView(quickScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+        root.addView(promptBox, LinearLayout.LayoutParams(-1, -2))
+
         cmdIn.setOnEditorActionListener { _, actionId, event ->
             val isSend = actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE
             val isEnter = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
             if (isSend || isEnter) {
-                submitCommand()
-                true
-            } else {
-                false
-            }
+                submitCommand(); true
+            } else false
         }
         cmdIn.setOnKeyListener { _, keyCode, event ->
             if (keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN) {
-                submitCommand()
-                true
-            } else {
-                false
-            }
+                submitCommand(); true
+            } else false
         }
-        fullBtn(c, "Run on $shellTarget", primary = true) { submitCommand() }
+
+        terminalHost.addView(root, FrameLayout.LayoutParams(-1, -1))
+        refreshTerminalOutput()
+        updateSuggestions(termDraft)
         if (pendingTermScroll) {
             pendingTermScroll = false
-            scrollTerminalToBottom(scrollPage = true)
         }
+        scrollTerminalToBottom()
     }
 
     private fun buildSysMon() {

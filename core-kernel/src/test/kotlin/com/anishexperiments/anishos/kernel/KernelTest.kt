@@ -109,5 +109,27 @@ class KernelTest {
         assertEquals(RunLevel.LOCKDOWN, kernel.runLevel)
         assertTrue(kernel.unlockWithPin("2026"))
         assertFalse(kernel.locked)
+
+        // Extended shell features
+        assertTrue(shell.execute("neofetch").contains("ANISH_OS"))
+        assertTrue(shell.execute("cal").contains("["))
+        assertTrue(shell.execute("man sha256").contains("SHA-256"))
+        assertTrue(shell.execute("which neofetch").contains("builtin"))
+        assertTrue(shell.execute("ls -l /home/anish").contains("DIR"))
+        assertTrue(shell.execute("tree /home/anish").contains("Notes/"))
+        assertEquals(64, shell.execute("sha256 hello").trim().length)
+        assertEquals("aGVsbG8=", shell.execute("b64 enc hello").trim())
+        assertEquals("hello", shell.execute("b64 dec aGVsbG8=").trim())
+        shell.execute("alias hi=\"echo sovereign\"")
+        assertEquals("sovereign", shell.execute("hi"))
+        assertTrue(shell.execute("unalias hi").contains("removed"))
+        assertTrue(shell.execute("echo a | wc -l").trim() == "1")
+        assertTrue(shell.execute("ps | head -n 2").lines().size == 2)
+        assertTrue(shell.execute("ps | tail -n 1").lines().size == 1)
+        assertTrue(shell.execute("history").contains("neofetch"))
+        assertTrue(shell.complete("neo").contains("neofetch"))
+        assertTrue(shell.execute("echo alpha > /home/anish/a.txt").contains("wrote"))
+        assertTrue(shell.execute("echo beta > /home/anish/b.txt").contains("wrote"))
+        assertTrue(shell.execute("diff /home/anish/a.txt /home/anish/b.txt").contains("alpha"))
     }
 }

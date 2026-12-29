@@ -9,8 +9,8 @@ android {
         applicationId = "com.anishexperiments.anishos"
         minSdk = 30
         targetSdk = 35
-        versionCode = 23
-        versionName = "2.2.1"
+        versionCode = 24
+        versionName = "2.2.2"
     }
     signingConfigs {
         val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")

@@ -12,7 +12,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object AnishProtocol {
     const val OS_NAME = "AnishOS"
-    const val OS_VERSION = "1.0.0"
+    const val OS_VERSION = "2.2.2"
     const val OS_CODENAME = "AEGIS"
     const val OWNER_NAME = "Anish Kushwaha"
     const val ORG_NAME = "ANISH ENTERPRISES"

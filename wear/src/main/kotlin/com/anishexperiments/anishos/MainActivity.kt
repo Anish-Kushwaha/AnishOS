@@ -20,6 +20,9 @@ import android.os.CountDownTimer
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -32,6 +35,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -75,6 +79,8 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
     private var calcOut = "DEC: 1020  ·  HEX: 0x3FC"
     private var activeScroll: ScrollView? = null
     private var pendingTermScroll = false
+    private val termCmdHistory = ArrayList<String>()
+    private var termHistIdx = -1
     private val shellLog = ArrayList<String>().apply {
         add("┌──(anish㉿watch)-[~]")
         add("└─$ Type 'help' to begin.")
@@ -487,31 +493,64 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
         }
     }
 
+    private fun formatWatchTerminalText(entries: List<String>): CharSequence {
+        val ssb = SpannableStringBuilder()
+        val errCol = Color.parseColor("#E06C4A")
+        entries.flatMap { it.lines() }.forEachIndexed { idx, line ->
+            if (idx > 0) ssb.append('\n')
+            val start = ssb.length
+            ssb.append(line)
+            val low = line.lowercase()
+            val col = when {
+                line.startsWith("┌──(") || line.startsWith("└─$") || line.startsWith("$ ") -> accent
+                low.contains("not found") || low.contains("error") || low.contains("denied") ||
+                    low.contains("tampered") || low.contains("invalid") || low.startsWith("usage:") -> errCol
+                low.contains("audit ok") || low.contains("-> wrote") -> accent
+                else -> fg
+            }
+            ssb.setSpan(ForegroundColorSpan(col), start, ssb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return ssb
+    }
+
     private fun renderTerminal() {
         val col = page("Terminal")
-        val termOut = tv(shellLog.takeLast(12).joinToString("\n"), 7.4f, fg, mono = true).apply {
+        val termOut = tv("", 7.4f, fg, mono = true).apply {
             background = box(cardBg, borderCol, 12)
             setPadding(dp(9), dp(7), dp(9), dp(7))
             setTextIsSelectable(true)
+            setText(formatWatchTerminalText(shellLog.takeLast(16)), TextView.BufferType.SPANNABLE)
         }
         col.addView(termOut, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
-        val cmdIn = input(col, "Enter command (help, ls, ps)").apply {
+
+        val cmdIn = input(col, "cmd (help, neofetch, ls -l)").apply {
             imeOptions = EditorInfo.IME_ACTION_SEND
         }
+
+        fun updateOut() {
+            termOut.setText(formatWatchTerminalText(shellLog.takeLast(16)), TextView.BufferType.SPANNABLE)
+        }
+
         fun exec(rawInput: String, clearField: Boolean = false) {
             val raw = rawInput.trim()
             if (raw.isBlank()) return
+            if (termCmdHistory.lastOrNull() != raw) {
+                termCmdHistory.add(raw)
+                if (termCmdHistory.size > 40) termCmdHistory.removeAt(0)
+            }
+            termHistIdx = -1
             val out = engine.kernel.shellExecutor?.invoke(raw) ?: engine.shell.execute(raw)
             if (out == "__CLEAR__") shellLog.clear()
             else {
-                shellLog.add("┌──(anish㉿watch)-[~]\n└─$ $raw")
-                if (out.isNotBlank()) shellLog.add(out.take(360))
+                shellLog.add("┌──(anish㉿watch)-[${engine.shell.shortCwd()}]\n└─$ $raw")
+                if (out.isNotBlank()) shellLog.add(out.take(480))
             }
-            while (shellLog.size > 24) shellLog.removeAt(0)
-            termOut.text = shellLog.takeLast(12).joinToString("\n")
+            while (shellLog.size > 40) shellLog.removeAt(0)
+            updateOut()
             if (clearField) cmdIn.text.clear()
             scrollActiveToBottom()
         }
+
         cmdIn.setOnEditorActionListener { _, actionId, event ->
             val isSend = actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE
             val isEnter = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
@@ -530,16 +569,47 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
                 false
             }
         }
+
         btn(col, "Run", primary = true) { exec(cmdIn.text.toString(), clearField = true) }
-        val r = hrow()
-        listOf("ps", "free", "ls /", "df").forEach { c ->
-            val b = tv(c.substringBefore(" "), 7.8f, fg, true).apply {
-                gravity = Gravity.CENTER; background = box(surfaceBg, borderCol, 10)
-                setPadding(dp(4), dp(5), dp(4), dp(5)); setOnClickListener { exec(c) }
-            }
-            r.addView(b, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) })
+
+        val ctrl = hrow()
+        fun miniBtn(label: String, onClick: () -> Unit): TextView = tv(label, 7.8f, fg, true).apply {
+            gravity = Gravity.CENTER; background = box(surfaceBg, borderCol, 10)
+            setPadding(dp(4), dp(5), dp(4), dp(5)); setOnClickListener { engine.hal.vibrateHaptic("TICK"); onClick() }
         }
-        col.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+        ctrl.addView(miniBtn("↑") {
+            if (termCmdHistory.isNotEmpty()) {
+                termHistIdx = if (termHistIdx == -1) termCmdHistory.lastIndex else (termHistIdx - 1).coerceAtLeast(0)
+                val v = termCmdHistory[termHistIdx]
+                cmdIn.setText(v); cmdIn.setSelection(v.length)
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) })
+        ctrl.addView(miniBtn("↓") {
+            if (termHistIdx != -1) {
+                termHistIdx += 1
+                if (termHistIdx > termCmdHistory.lastIndex) { termHistIdx = -1; cmdIn.text.clear() }
+                else { val v = termCmdHistory[termHistIdx]; cmdIn.setText(v); cmdIn.setSelection(v.length) }
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) })
+        ctrl.addView(miniBtn("End") { scrollActiveToBottom() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) })
+        ctrl.addView(miniBtn("Clr") {
+            shellLog.clear(); updateOut(); activeScroll?.scrollTo(0, 0)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        col.addView(ctrl, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+
+        val qScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val qRow = hrow()
+        listOf("help", "neofetch", "ps", "free", "ls -l", "tree", "df", "cal", "sec help", "clear").forEach { c ->
+            val label = c.substringBefore(" ")
+            val chip = tv(label, 7.6f, accent, true).apply {
+                gravity = Gravity.CENTER; background = box(cardBg, borderCol, 12)
+                setPadding(dp(8), dp(5), dp(8), dp(5)); setOnClickListener { exec(c) }
+            }
+            qRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(4) })
+        }
+        qScroll.addView(qRow)
+        col.addView(qScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+
         if (pendingTermScroll) {
             pendingTermScroll = false
             scrollActiveToBottom()
