@@ -40,6 +40,19 @@ class SecOpsCommandHandler(private val kernel: AnishKernel) {
                     if (rest.isEmpty()) "usage: sec pw <candidate>"
                     else CryptoToolkit.estimateEntropy(rest.joinToString(" "))
                 }
+                "genpw" -> {
+                    val len = rest.firstOrNull()?.toIntOrNull() ?: 20
+                    val noSym = rest.contains("--nosym")
+                    CryptoToolkit.generatePassword(len, symbols = !noSym)
+                }
+                "hmac" -> {
+                    if (rest.size < 2) "usage: sec hmac <key> <message>"
+                    else CryptoToolkit.hmacSha256(rest[0], rest.drop(1).joinToString(" "))
+                }
+                "rot13" -> {
+                    if (rest.isEmpty()) "usage: sec rot13 <text>"
+                    else CryptoToolkit.rot13(rest.joinToString(" "))
+                }
                 "totp" -> {
                     if (rest.isEmpty()) "usage: sec totp <base32-secret>"
                     else {
@@ -94,11 +107,12 @@ class SecOpsCommandHandler(private val kernel: AnishKernel) {
         appendLine("  sec probe <host> [common|22,80,443|80-90]  (max 64 ports)")
         appendLine("  sec audit <url|host>  (headers, redirect, cookies, TLS)")
         appendLine("  sec hash <sha256|sha512|sha1|md5> <text>")
-        appendLine("  sec b64|hex|url <enc|dec> <text>")
+        appendLine("  sec hmac <key> <msg>  |  sec genpw [len] [--nosym]")
+        appendLine("  sec b64|hex|url <enc|dec> <text>  |  sec rot13 <text>")
         appendLine("  sec jwt <token>  |  sec pw <text>  |  sec totp <base32>")
         appendLine("  sec cidr <ip/prefix>  |  sec port <num>")
         appendLine("  sec dns <host>  |  sec tcp <host> <port>")
         appendLine("  sec headers <url>  |  sec tls <host> [port]")
-        append("  sec ref <owasp|linux|ir|http>")
+        append("  sec ref <${SecurityReference.TOPICS.joinToString("|")}>")
     }
 }

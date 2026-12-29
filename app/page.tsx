@@ -279,7 +279,7 @@ export default function HomePage() {
           <div className="brand-badge">A</div>
           <div>
             <div className="brand-name">ANISH_OS</div>
-            <div className="brand-ver mono">v2.2.1 :: STABLE</div>
+            <div className="brand-ver mono">v2.3.0 :: STABLE</div>
           </div>
         </div>
 

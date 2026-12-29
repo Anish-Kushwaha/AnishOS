@@ -9,8 +9,8 @@ android {
         applicationId = "com.anishexperiments.anishos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "2.2.2"
+        versionCode = 25
+        versionName = "2.3.0"
         buildConfigField("String", "SUPABASE_URL", "\"https://nueripsuvrfhylenqumi.supabase.co\"")
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", "\"sb_publishable_u0cOgR-3RY00zTnLrzuhEQ_ocVurxcV\"")
     }

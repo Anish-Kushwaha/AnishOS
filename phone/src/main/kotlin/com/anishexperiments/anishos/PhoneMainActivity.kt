@@ -49,10 +49,12 @@ import com.anishexperiments.anishos.protocol.AnishProtocol
 import com.anishexperiments.anishos.protocol.CommandAck
 import com.anishexperiments.anishos.protocol.CommandType
 import com.anishexperiments.anishos.protocol.OsTheme
+import com.anishexperiments.anishos.protocol.RunLevel
 import com.anishexperiments.anishos.secops.CryptoToolkit
 import com.anishexperiments.anishos.secops.LocalPostureInput
 import com.anishexperiments.anishos.secops.NetDiagnostics
 import com.anishexperiments.anishos.secops.NetProbeEngine
+import com.anishexperiments.anishos.secops.SecurityReference
 import com.anishexperiments.anishos.secops.VulnAuditEngine
 import com.google.android.gms.wearable.Wearable
 import java.io.File
@@ -93,11 +95,14 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     private lateinit var contentMount: LinearLayout
     private lateinit var pageScroll: ScrollView
     private lateinit var terminalHost: FrameLayout
+    private lateinit var paletteOverlay: FrameLayout
+    private lateinit var palettePanel: LinearLayout
 
     private var currentScreen = "dashboard"
     private var editingMission = false
     private var shellTarget = "PHONE"
     private var fmDir = "/home/anish"
+    private var fileSearch = ""
     private var editorPath = "/home/anish/Notes/checklist.md"
     private var browserUrl = "https://anishkushwaha.co.in"
     private var browserJsEnabled = false
@@ -107,9 +112,14 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     private var netOutput = "Enter an authorized host/IP and run probe."
     private var vulnTarget = "anishkushwaha.co.in"
     private var vulnOutput = "Audit a remote target or inspect this phone's posture."
-    private var cryptoOutput = "Offline SHA-256, Base64, Hex, JWT, entropy & TOTP."
+    private var cryptoInput = ""
+    private var cryptoKey = ""
+    private var cryptoOutput = "Offline SHA-256/512, HMAC, B64, Hex, URL, ROT13, JWT, entropy, TOTP & CSPRNG."
+    private var activePlaybook = "owasp"
+    private var auditFilter = ""
     private var calcExpr = "(0xFF * 4) + 2"
     private var calcOut = CalcEngine.formatProgrammer(1022.0)
+    private val calcHistory = ArrayList<String>()
     private var selectedGalleryFile: File? = null
     private var focusSec = 25 * 60L
     private var focusRunning = false
@@ -140,7 +150,7 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
 
     private val shellLines = ArrayList<String>().apply {
         add("┌──(anish㉿anish-os)-[~]")
-        add("└─$ Type 'help' for commands, 'trash', 'calc', or 'sec help'.")
+        add("└─$ Type 'help', 'neofetch', 'tree', 'cal', or 'sec help'.")
     }
 
     private val ctrl get() = PhoneOsController
@@ -182,6 +192,7 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         "netprobe" to "NetProbe",
         "vulnaudit" to "VulnAudit",
         "cryptolab" to "CryptoLab",
+        "playbooks" to "Playbooks",
         "auditlog" to "Audit Log",
         "watchctrl" to "Watch",
         "apkg" to "Packages",
@@ -247,6 +258,13 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         topBar.addView(badge, LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(8) })
         topBrand = tv("ANISH_OS", 13.5f, fg, medium = true)
         topBar.addView(topBrand, LinearLayout.LayoutParams(0, -2, 1f))
+        val cmdBtn = tv("⌘", 13f, accent, medium = true).apply {
+            gravity = Gravity.CENTER
+            background = box(accentSoft, borderGlow, 7)
+            setPadding(dp(9), dp(4), dp(9), dp(4))
+            setOnClickListener { openCommandPalette() }
+        }
+        topBar.addView(cmdBtn, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
         topStatus = tv("● Optimal", 11f, accent, medium = true)
         topBar.addView(topStatus)
         rightCol.addView(topBar)
@@ -279,6 +297,25 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         }
         drawerOverlay.addView(drawerPanel, FrameLayout.LayoutParams(dp(250), -1, Gravity.START))
         insetWrap.addView(drawerOverlay, FrameLayout.LayoutParams(-1, -1))
+
+        // Spotlight / Command Palette modal overlay
+        paletteOverlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(190, 4, 7, 10))
+            visibility = View.GONE
+            setOnClickListener { closeCommandPalette() }
+        }
+        palettePanel = vcol().apply {
+            background = box(sidebarBg, borderGlow, 14)
+            setPadding(dp(14), dp(14), dp(14), dp(12))
+            isClickable = true
+        }
+        paletteOverlay.addView(
+            palettePanel,
+            FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
+                topMargin = dp(58); leftMargin = dp(16); rightMargin = dp(16)
+            }
+        )
+        insetWrap.addView(paletteOverlay, FrameLayout.LayoutParams(-1, -1))
 
         rootFrame.addView(insetWrap, FrameLayout.LayoutParams(-1, -1))
         setContentView(rootFrame)
@@ -364,10 +401,116 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
         drawerOverlay.visibility = View.GONE
     }
 
+    private fun closeCommandPalette() {
+        if (::paletteOverlay.isInitialized) paletteOverlay.visibility = View.GONE
+    }
+
+    private fun copyText(label: String, text: String) {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        android.widget.Toast.makeText(this, "Copied $label", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openCommandPalette() {
+        closeDrawer()
+        palettePanel.removeAllViews()
+        val head = hrow()
+        head.addView(tv("Command Palette", 13.5f, fg, medium = true), LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(outlineBtn("Close") { closeCommandPalette() })
+        palettePanel.addView(head, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val qIn = EditText(this).apply {
+            hint = "Jump to app, note, theme, or action…"
+            setHintTextColor(muted); setTextColor(fg); textSize = 13f; setSingleLine(true)
+            background = box(termBg, borderGlow, 8)
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+        }
+        palettePanel.addView(qIn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val listScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val listCol = vcol()
+        listScroll.addView(listCol)
+        palettePanel.addView(listScroll, LinearLayout.LayoutParams(-1, dp(290)))
+
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        (sovereignNav + systemNav).forEach { (id, lbl) ->
+            items.add("Open: $lbl" to { closeCommandPalette(); openScreen(id) })
+        }
+        items.add("Action: Run neofetch in Terminal" to {
+            closeCommandPalette()
+            shellLines.add("└─$ neofetch"); shellLines.add(ctrl.shell.execute("neofetch"))
+            openScreen("terminal")
+        })
+        items.add("Action: Verify Audit Chain" to {
+            closeCommandPalette()
+            val vr = ctrl.kernel.audit.verify()
+            android.widget.Toast.makeText(this, if (vr.valid) "Audit Chain INTACT (${vr.entries})" else "TAMPERED!", android.widget.Toast.LENGTH_LONG).show()
+            openScreen("auditlog")
+        })
+        items.add("Action: Generate 24-char Password" to {
+            val pw = CryptoToolkit.generatePassword(24, true)
+            cryptoOutput = "Generated CSPRNG Password:\n$pw\n\n${CryptoToolkit.estimateEntropy(pw)}"
+            copyText("password", pw)
+            closeCommandPalette(); openScreen("cryptolab")
+        })
+        items.add("Action: Ping Watch Haptic" to {
+            ctrl.sendCommand(CommandType.PING_HAPTIC)
+            closeCommandPalette()
+        })
+        items.add("Action: Lock Watch" to {
+            ctrl.sendCommand(CommandType.LOCK_WATCH)
+            closeCommandPalette()
+        })
+        items.add("Action: Panic Lockdown OS" to {
+            ctrl.kernel.setRunLevel(RunLevel.LOCKDOWN, "palette")
+            ctrl.sendCommand(CommandType.PANIC_LOCKDOWN)
+            closeCommandPalette(); render()
+        })
+        OsTheme.entries.forEach { th ->
+            items.add("Theme: ${th.displayName}" to {
+                ctrl.kernel.setTheme(th, "palette")
+                ctrl.sendCommand(CommandType.SET_THEME, mapOf("theme" to th.id))
+                closeCommandPalette(); render()
+            })
+        }
+        ctrl.kernel.vfs.ls("/home/anish/Notes").forEach { f ->
+            items.add("Note: $f" to {
+                editorPath = "/home/anish/Notes/$f"
+                closeCommandPalette(); openScreen("editor")
+            })
+        }
+
+        fun rebuild(q: String) {
+            listCol.removeAllViews()
+            val matches = if (q.isBlank()) items.take(18) else items.filter { it.first.contains(q, ignoreCase = true) }.take(20)
+            if (matches.isEmpty()) {
+                listCol.addView(tv("No matching commands.", 11.5f, muted))
+                return
+            }
+            matches.forEach { (label, act) ->
+                val row = tv(label, 12f, if (label.startsWith("Action:")) accent else fg).apply {
+                    background = box(surfaceBg, borderCol, 8)
+                    setPadding(dp(11), dp(9), dp(11), dp(9))
+                    setOnClickListener { act() }
+                }
+                listCol.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+            }
+        }
+        rebuild("")
+        qIn.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { rebuild(s?.toString().orEmpty()) }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        paletteOverlay.visibility = View.VISIBLE
+        qIn.requestFocus()
+    }
+
     private fun openScreen(id: String) {
         currentScreen = id
         editingMission = false
         closeDrawer()
+        closeCommandPalette()
         if (ctrl.kernel.getPackage(id) != null) ctrl.kernel.spawnProcess(id, "ui")
         if (id == "terminal") pendingTermScroll = true else pageScroll.scrollTo(0, 0)
         render()
@@ -488,6 +631,7 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
             "netprobe" -> buildNetProbe()
             "vulnaudit" -> buildVulnAudit()
             "cryptolab" -> buildCryptoLab()
+            "playbooks" -> buildPlaybooks()
             "auditlog" -> buildAuditLog()
             "watchctrl" -> buildWatchCtrl()
             "apkg" -> buildPackages()
@@ -1347,22 +1491,58 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
 
     private fun buildSysMon() {
         val m = ctrl.hal.readMetrics()
-        val c = card("System Monitor")
+        val c = card("System Monitor · ${AnishProtocol.OS_VERSION}")
         gauge(c, "Memory", "${m.ramUsedMb}/${m.ramTotalMb} MB", ((m.ramUsedMb * 100) / m.ramTotalMb.coerceAtLeast(1)))
         gauge(c, "Storage", "${m.storageFreeMb} MB free", (((m.storageTotalMb - m.storageFreeMb) * 100L) / m.storageTotalMb.coerceAtLeast(1L)).toInt())
         gauge(c, "Battery", "${m.batteryPct}%", m.batteryPct.coerceAtLeast(0))
-        codeBlock(c, "Kernel: ${m.procVersion.take(180)}\nIP: ${m.localIp}  ·  API ${m.androidApi}")
+        codeBlock(c, "Kernel: ${m.procVersion.take(180)}\nHost: ${m.deviceModel} · API ${m.androidApi}\nIP: ${m.localIp} · RunLevel: ${ctrl.kernel.runLevel.label} · Up: ${ctrl.kernel.uptimeSec()}s")
+        val rlRow = hrow()
+        listOf(RunLevel.NORMAL, RunLevel.FOCUS, RunLevel.STEALTH, RunLevel.LOCKDOWN).forEach { rl ->
+            rlRow.addView(
+                if (ctrl.kernel.runLevel == rl) solidBtn(rl.label) { ctrl.kernel.setRunLevel(rl, "sysmon"); render() }
+                else outlineBtn(rl.label) { ctrl.kernel.setRunLevel(rl, "sysmon"); render() },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) }
+            )
+        }
+        c.addView(rlRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        fullBtn(c, "Refresh Telemetry", primary = true) { render() }
+
+        val pCard = card("Processes (${ctrl.kernel.listProcesses().size})")
         ctrl.kernel.listProcesses().forEach { p ->
             val r = hrow().apply { background = box(surfaceBg, borderCol, 8); setPadding(dp(10), dp(8), dp(10), dp(8)) }
-            r.addView(tv("${p.pid} · ${p.name} (${p.ramMb} MB)", 11.5f, fg), LinearLayout.LayoutParams(0, -2, 1f))
-            if (p.protected) r.addView(tv("Core", 10f, muted))
-            else r.addView(outlineBtn("End", danger, danger) { ctrl.kernel.killProcess(p.pid, "sysmon"); render() })
-            c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+            r.addView(tv("${p.pid} · ${p.name} (${p.ramMb} MB · ${p.state})", 11.5f, fg), LinearLayout.LayoutParams(0, -2, 1f))
+            if (p.protected) r.addView(tv("Core", 10f, accent))
+            else r.addView(outlineBtn("Kill", danger, danger) { ctrl.kernel.killProcess(p.pid, "sysmon"); render() })
+            pCard.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+        }
+        val spawnIn = input(pCard, "Spawn package id (e.g. calc, netprobe)")
+        fullBtn(pCard, "Spawn Process") {
+            val id = spawnIn.text.toString().trim()
+            if (id.isNotEmpty()) {
+                ctrl.kernel.spawnProcess(id, "sysmon")
+                    .onSuccess { render() }
+                    .onFailure { android.widget.Toast.makeText(this, it.message ?: "Spawn failed", android.widget.Toast.LENGTH_SHORT).show() }
+            }
         }
     }
 
     private fun buildFiles() {
         val c = card("Files · $fmDir")
+        val searchIn = input(c, "Search AnishFS…", fileSearch)
+        val sRow = hrow()
+        sRow.addView(solidBtn("Search") { fileSearch = searchIn.text.toString().trim(); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        sRow.addView(outlineBtn("Clear Search") { fileSearch = ""; render() }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(sRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        if (fileSearch.isNotBlank()) {
+            val hits = ctrl.kernel.vfs.search(fileSearch)
+            c.addView(tv("${hits.size} match(es) for '$fileSearch'", 11f, muted)); gap(c, 6)
+            hits.take(30).forEach { path ->
+                val r = hrow().apply { background = box(surfaceBg, borderCol, 8); setPadding(dp(10), dp(8), dp(10), dp(8)) }
+                r.addView(tv(path, 11.5f, accent).apply { setOnClickListener { editorPath = path; openScreen("editor") } }, LinearLayout.LayoutParams(0, -2, 1f))
+                c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            }
+            return
+        }
         if (fmDir != "/") fullBtn(c, "↑ Parent folder") { fmDir = ctrl.kernel.vfs.normalize("$fmDir/.."); render() }
         val newIn = input(c, "New file or folder name")
         val row = hrow()
@@ -1382,7 +1562,17 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
             r.addView(tv(entry, 12f, if (isDir) accent else fg, isDir).apply {
                 setOnClickListener { if (isDir) { fmDir = full; render() } else { editorPath = full; openScreen("editor") } }
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            if (!isDir) r.addView(tv("Trash", 11f, danger).apply { setOnClickListener { ctrl.kernel.vfs.trash(full); persist(); render() } })
+            if (!isDir) {
+                r.addView(tv("SHA", 10.5f, accent).apply {
+                    setPadding(0, 0, dp(10), 0)
+                    setOnClickListener {
+                        val content = ctrl.kernel.vfs.read(full).getOrDefault("")
+                        val h = CryptoToolkit.hash("sha256", content)
+                        copyText("SHA-256", h)
+                    }
+                })
+                r.addView(tv("Trash", 11f, danger).apply { setOnClickListener { ctrl.kernel.vfs.trash(full); persist(); render() } })
+            }
             c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
         }
     }
@@ -1512,24 +1702,53 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
     private fun buildCalc() {
         val c = card("Calculator")
         val exprIn = input(c, "(0xFF * 4) + 2", calcExpr)
-        fullBtn(c, "Calculate", primary = true) {
-            calcExpr = exprIn.text.toString()
-            calcOut = CalcEngine.evaluate(calcExpr).fold({ CalcEngine.formatProgrammer(it) }, { "Error: ${it.message}" })
-            render()
+        val qScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val qRow = hrow()
+        listOf("0xFF", "0x100", " + ", " - ", " * ", " / ", " % ", "sqrt(", "(", ")").forEach { tok ->
+            qRow.addView(outlineBtn(tok.trim()) {
+                val next = exprIn.text.toString() + tok
+                exprIn.setText(next); exprIn.setSelection(next.length)
+            }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(4) })
         }
+        qScroll.addView(qRow)
+        c.addView(qScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val bRow = hrow()
+        bRow.addView(solidBtn("Calculate") {
+            calcExpr = exprIn.text.toString().trim()
+            val res = CalcEngine.evaluate(calcExpr).fold({ CalcEngine.formatProgrammer(it) }, { "Error: ${it.message}" })
+            calcOut = res
+            if (!res.startsWith("Error:")) {
+                calcHistory.add(0, "$calcExpr = ${res.lines().firstOrNull().orEmpty()}")
+                if (calcHistory.size > 8) calcHistory.removeAt(calcHistory.lastIndex)
+            }
+            render()
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        bRow.addView(outlineBtn("Copy") { copyText("Calc result", calcOut) }, LinearLayout.LayoutParams(-2, -2))
+        c.addView(bRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         codeBlock(c, calcOut)
+        if (calcHistory.isNotEmpty()) {
+            val h = card("History")
+            calcHistory.forEach { item ->
+                val exprOnly = item.substringBefore(" =")
+                h.addView(tv(item, 11.5f, muted, mono = true).apply {
+                    background = box(surfaceBg, borderCol, 7)
+                    setPadding(dp(10), dp(7), dp(10), dp(7))
+                    setOnClickListener { calcExpr = exprOnly; render() }
+                }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+            }
+        }
     }
 
     private fun buildNetProbe() {
-        val c = card("NetProbe")
-        val hIn = input(c, "Authorized host/IP", netHost)
-        val pIn = input(c, "common | 22,80,443", netPorts)
+        val c = card("NetProbe · Authorized Diagnostics")
+        val hIn = input(c, "Authorized host, URL, or IP/CIDR", netHost)
+        val pIn = input(c, "common | 22,80,443 | 80-90", netPorts)
         val cb = CheckBox(this).apply {
             text = "Authorized target only"; isChecked = netAuthorized; setTextColor(muted)
             setOnCheckedChangeListener { _, checked -> netAuthorized = checked }
         }
         c.addView(cb)
-        fullBtn(c, "Run Probe", primary = true) {
+        fullBtn(c, "Run Port Probe", primary = true) {
             if (!netAuthorized) { netOutput = "Confirm authorization first."; render(); return@fullBtn }
             netHost = hIn.text.toString().trim(); netPorts = pIn.text.toString().trim(); netOutput = "Probing…"; render()
             executor.execute {
@@ -1537,17 +1756,41 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
                 runOnUiThread { netOutput = res; if (currentScreen == "netprobe") render() }
             }
         }
-        fullBtn(c, "DNS Resolve") {
+        val r1 = hrow()
+        r1.addView(outlineBtn("DNS Resolve") {
             netHost = hIn.text.toString().trim()
             executor.execute { val r = NetDiagnostics.resolveDns(netHost); runOnUiThread { netOutput = r; if (currentScreen == "netprobe") render() } }
-        }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        r1.addView(outlineBtn("TLS Cert") {
+            netHost = hIn.text.toString().trim()
+            executor.execute { val r = NetDiagnostics.inspectTlsCert(netHost, 443); runOnUiThread { netOutput = r; if (currentScreen == "netprobe") render() } }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(r1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        val r2 = hrow()
+        r2.addView(outlineBtn("HTTP Headers") {
+            netHost = hIn.text.toString().trim()
+            val url = if (netHost.startsWith("http")) netHost else "https://$netHost"
+            executor.execute { val r = NetDiagnostics.auditHttpHeaders(url); runOnUiThread { netOutput = r; if (currentScreen == "netprobe") render() } }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        r2.addView(outlineBtn("CIDR Calc") {
+            netHost = hIn.text.toString().trim()
+            netOutput = NetDiagnostics.calcCidr(netHost); render()
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(r2, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         codeBlock(c, netOutput)
+        val aRow = hrow()
+        aRow.addView(outlineBtn("Copy Report") { copyText("NetProbe report", netOutput) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        aRow.addView(outlineBtn("Save to Files") {
+            val path = "/home/anish/scan-${SimpleDateFormat("HHmmss", Locale.ROOT).format(Date())}.log"
+            ctrl.kernel.vfs.write(path, netOutput).onSuccess { persist(); android.widget.Toast.makeText(this, "Saved $path", android.widget.Toast.LENGTH_SHORT).show() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(aRow, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun buildVulnAudit() {
-        val c = card("VulnAudit")
+        val c = card("VulnAudit · Posture & Headers")
         val tIn = input(c, "Authorized URL or host", vulnTarget)
-        fullBtn(c, "Audit Target", primary = true) {
+        fullBtn(c, "Audit Remote Target", primary = true) {
             vulnTarget = tIn.text.toString().trim(); vulnOutput = "Auditing…"; render()
             executor.execute {
                 val res = VulnAuditEngine.auditRemote(vulnTarget)
@@ -1563,24 +1806,102 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
             render()
         }
         codeBlock(c, vulnOutput)
+        val aRow = hrow()
+        aRow.addView(outlineBtn("Copy Report") { copyText("VulnAudit report", vulnOutput) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        aRow.addView(outlineBtn("Save to Files") {
+            val path = "/home/anish/audit-${SimpleDateFormat("HHmmss", Locale.ROOT).format(Date())}.log"
+            ctrl.kernel.vfs.write(path, vulnOutput).onSuccess { persist(); android.widget.Toast.makeText(this, "Saved $path", android.widget.Toast.LENGTH_SHORT).show() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(aRow, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun buildCryptoLab() {
-        val c = card("CryptoLab")
-        val dIn = input(c, "Text, JWT or Base32 secret")
-        val r = hrow()
-        r.addView(solidBtn("SHA-256") { cryptoOutput = CryptoToolkit.hash("sha256", dIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        r.addView(outlineBtn("JWT") { cryptoOutput = CryptoToolkit.inspectJwt(dIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
-        r.addView(outlineBtn("Entropy") { cryptoOutput = CryptoToolkit.estimateEntropy(dIn.text.toString()); render() }, LinearLayout.LayoutParams(0, -2, 1f))
-        c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val c = card("CryptoLab · Offline Suite")
+        val dIn = input(c, "Text, JWT, Base64, Hex, or Base32 secret", cryptoInput)
+        val kIn = input(c, "Optional HMAC key (for HMAC-SHA256)", cryptoKey)
+        fun runOp(op: (String) -> String) {
+            cryptoInput = dIn.text.toString()
+            cryptoKey = kIn.text.toString()
+            cryptoOutput = runCatching { op(cryptoInput) }.getOrElse { "Error: ${it.message}" }
+            render()
+        }
+        val rows = listOf(
+            listOf("SHA-256" to { s: String -> CryptoToolkit.hash("sha256", s) }, "SHA-512" to { s: String -> CryptoToolkit.hash("sha512", s) }, "MD5" to { s: String -> CryptoToolkit.hash("md5", s) }),
+            listOf("B64 Enc" to { s: String -> CryptoToolkit.b64Encode(s) }, "B64 Dec" to { s: String -> CryptoToolkit.b64Decode(s) }, "ROT13" to { s: String -> CryptoToolkit.rot13(s) }),
+            listOf("Hex Enc" to { s: String -> CryptoToolkit.hexEncode(s) }, "Hex Dec" to { s: String -> CryptoToolkit.hexDecode(s) }, "URL Enc" to { s: String -> CryptoToolkit.urlEncode(s) }),
+            listOf("JWT" to { s: String -> CryptoToolkit.inspectJwt(s) }, "Entropy" to { s: String -> CryptoToolkit.estimateEntropy(s) }, "TOTP" to { s: String ->
+                val (code, rem) = CryptoToolkit.generateTotp(s); "TOTP: $code (rotates in ${rem}s)"
+            })
+        )
+        rows.forEachIndexed { rIdx, triple ->
+            val r = hrow()
+            triple.forEachIndexed { i, (label, fn) ->
+                val btnView = if (rIdx == 0 && i == 0) solidBtn(label) { runOp(fn) } else outlineBtn(label) { runOp(fn) }
+                r.addView(btnView, LinearLayout.LayoutParams(0, -2, 1f).apply { if (i < 2) rightMargin = dp(4) })
+            }
+            c.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+        }
+        val extraRow = hrow()
+        extraRow.addView(solidBtn("Gen Password") {
+            cryptoKey = kIn.text.toString()
+            val pw = CryptoToolkit.generatePassword(24, symbols = true)
+            cryptoOutput = "$pw\n\n${CryptoToolkit.estimateEntropy(pw)}"
+            render()
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        extraRow.addView(outlineBtn("HMAC-SHA256") {
+            runOp { s -> CryptoToolkit.hmacSha256(cryptoKey.ifBlank { error("Enter HMAC key above") }, s) }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(extraRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         codeBlock(c, cryptoOutput)
+        fullBtn(c, "Copy Output") { copyText("CryptoLab output", cryptoOutput) }
+    }
+
+    private fun buildPlaybooks() {
+        val c = card("Security Playbooks (Offline)")
+        val tScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val tRow = hrow()
+        SecurityReference.TOPICS.forEach { topic ->
+            val active = activePlaybook == topic
+            tRow.addView(
+                if (active) solidBtn(topic.uppercase()) { activePlaybook = topic; render() }
+                else outlineBtn(topic.uppercase()) { activePlaybook = topic; render() },
+                LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(5) }
+            )
+        }
+        tScroll.addView(tRow)
+        c.addView(tScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        val body = SecurityReference.lookup(activePlaybook)
+        codeBlock(c, body)
+        val aRow = hrow()
+        aRow.addView(outlineBtn("Copy Playbook") { copyText("$activePlaybook playbook", body) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        aRow.addView(outlineBtn("Save to Notes") {
+            val path = "/home/anish/Notes/playbook-$activePlaybook.md"
+            ctrl.kernel.vfs.write(path, "# $activePlaybook Playbook\n\n$body\n").onSuccess {
+                persist(); android.widget.Toast.makeText(this, "Saved $path", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(aRow, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun buildAuditLog() {
         val vr = ctrl.kernel.audit.verify()
-        val c = card("Audit Log")
-        codeBlock(c, "${if (vr.valid) "INTACT" else "TAMPERED"} · ${vr.entries} entries\nHead: ${vr.headHash}\n\n${ctrl.kernel.audit.recent(14).joinToString("\n")}")
-        fullBtn(c, "Verify Chain", primary = true) { render() }
+        val c = card("Audit Log · Hash Chain")
+        val fIn = input(c, "Filter log entries…", auditFilter)
+        val fRow = hrow()
+        fRow.addView(solidBtn("Apply Filter") { auditFilter = fIn.text.toString().trim(); render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        fRow.addView(outlineBtn("Clear") { auditFilter = ""; render() }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(fRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val entries = ctrl.kernel.audit.recent(40).filter { auditFilter.isBlank() || it.contains(auditFilter, ignoreCase = true) }
+        val logText = "${if (vr.valid) "INTACT" else "TAMPERED"} · ${vr.entries} entries\nHead: ${vr.headHash}\n\n${entries.joinToString("\n").ifBlank { "(no matching entries)" }}"
+        codeBlock(c, logText)
+        val aRow = hrow()
+        aRow.addView(solidBtn("Verify Chain") { render() }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        aRow.addView(outlineBtn("Copy") { copyText("Audit log", logText) }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(5) })
+        aRow.addView(outlineBtn("Export") {
+            val path = "/home/anish/audit-chain.log"
+            ctrl.kernel.vfs.write(path, logText).onSuccess { persist(); android.widget.Toast.makeText(this, "Exported $path", android.widget.Toast.LENGTH_SHORT).show() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        c.addView(aRow, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun buildWatchCtrl() {
@@ -1673,6 +1994,61 @@ class PhoneMainActivity : Activity(), PhoneOsController.Observer {
                 render()
             }
         }
+        val rlCard = card("OS RunLevel & Security Mode")
+        rlCard.addView(tv("Active mode: ${ctrl.kernel.runLevel.label}", 11.5f, accent)); gap(rlCard, 8)
+        val rlRow = hrow()
+        listOf(RunLevel.NORMAL, RunLevel.FOCUS, RunLevel.STEALTH, RunLevel.LOCKDOWN).forEach { rl ->
+            rlRow.addView(
+                if (ctrl.kernel.runLevel == rl) solidBtn(rl.label) {
+                    ctrl.kernel.setRunLevel(rl, "settings")
+                    ctrl.sendCommand(CommandType.SET_RUNLEVEL, mapOf("level" to rl.label))
+                    render()
+                } else outlineBtn(rl.label) {
+                    ctrl.kernel.setRunLevel(rl, "settings")
+                    ctrl.sendCommand(CommandType.SET_RUNLEVEL, mapOf("level" to rl.label))
+                    render()
+                },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(3) }
+            )
+        }
+        rlCard.addView(rlRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        fullBtn(rlCard, "Panic Lockdown (Phone + Watch)", dangerBtn = true) {
+            ctrl.kernel.setRunLevel(RunLevel.LOCKDOWN, "settings")
+            ctrl.sendCommand(CommandType.PANIC_LOCKDOWN)
+            render()
+        }
+
+        val bkCard = card("Backup & Restore (AnishFS Snapshot)")
+        bkCard.addView(tv("Exports notes, goals, habits, missions, projects, finances, and aliases.", 11f, muted)); gap(bkCard, 8)
+        val snapIn = EditText(this).apply {
+            hint = "Paste .aofs backup snapshot here to restore…"
+            setHintTextColor(muted); setTextColor(fg); textSize = 11f; typeface = Typeface.MONOSPACE
+            minLines = 3; maxLines = 6; gravity = Gravity.TOP
+            background = box(termBg, borderCol, 8); setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        bkCard.addView(snapIn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val bRow = hrow()
+        bRow.addView(solidBtn("Export Backup") {
+            val snap = ctrl.kernel.vfs.exportPersistableSnapshot()
+            val path = "/home/anish/backup-${SimpleDateFormat("HHmmss", Locale.ROOT).format(Date())}.aofs"
+            ctrl.kernel.vfs.write(path, snap)
+            persist()
+            copyText("ANISH_OS backup", snap)
+            android.widget.Toast.makeText(this, "Saved $path & copied", android.widget.Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+        bRow.addView(outlineBtn("Restore") {
+            val raw = snapIn.text.toString().trim()
+            if (raw.isEmpty()) {
+                android.widget.Toast.makeText(this, "Paste a backup snapshot first", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                ctrl.kernel.vfs.importPersistableSnapshot(raw)
+                persist()
+                android.widget.Toast.makeText(this, "Snapshot restored", android.widget.Toast.LENGTH_SHORT).show()
+                render()
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        bkCard.addView(bRow, LinearLayout.LayoutParams(-1, -2))
+
         val pinCard = card("Vault PIN")
         val pinStatus = tv(
             if (ctrl.kernel.isDefaultPin()) "Warning: Using default PIN (2026). Update now." else "Custom vault PIN configured.",

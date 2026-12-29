@@ -27,6 +27,11 @@ class SecOpsTest {
         assertTrue(rem in 1..30)
 
         assertTrue(CryptoToolkit.estimateEntropy("Anish!2026#Secure").contains("EXCELLENT"))
+        val pw = CryptoToolkit.generatePassword(24, symbols = true)
+        assertEquals(24, pw.length)
+        assertTrue(pw.any { it.isUpperCase() } && pw.any { it.isDigit() })
+        assertEquals(64, CryptoToolkit.hmacSha256("anish-key", "payload").length)
+        assertEquals("hello", CryptoToolkit.rot13(CryptoToolkit.rot13("hello")))
     }
 
     @Test
@@ -36,6 +41,11 @@ class SecOpsTest {
         assertTrue(res.contains("Broadcast : 192.168.1.255"))
         assertTrue(res.contains("254 usable"))
         assertTrue(SecurityReference.lookup("owasp").contains("Broken Access Control"))
+        assertTrue(SecurityReference.lookup("api").contains("BOLA"))
+        assertTrue(SecurityReference.lookup("cloud").contains("RLS"))
+        assertTrue(SecurityReference.lookup("crypto").contains("Argon2id"))
+        assertTrue(SecurityReference.lookup("mitre").contains("ATT&CK"))
+        assertTrue(SecurityReference.lookup("ctf").contains("ROT13"))
     }
 
     @Test

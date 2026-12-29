@@ -4,6 +4,7 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -14,6 +15,48 @@ import kotlin.math.log2
  * Zero network access required — runs instantly on the wrist during research and triage.
  */
 object CryptoToolkit {
+    private val rng = SecureRandom()
+
+    fun generatePassword(length: Int = 20, symbols: Boolean = true): String {
+        val len = length.coerceIn(8, 128)
+        val upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        val lower = "abcdefghijklmnopqrstuvwxyz"
+        val digits = "0123456789"
+        val syms = "!@#$%^&*-_=+?"
+        val pool = upper + lower + digits + if (symbols) syms else ""
+        val chars = ArrayList<Char>(len)
+        chars.add(upper[rng.nextInt(upper.length)])
+        chars.add(lower[rng.nextInt(lower.length)])
+        chars.add(digits[rng.nextInt(digits.length)])
+        if (symbols) chars.add(syms[rng.nextInt(syms.length)])
+        while (chars.size < len) chars.add(pool[rng.nextInt(pool.length)])
+        // Fisher-Yates shuffle with CSPRNG
+        for (i in chars.lastIndex downTo 1) {
+            val j = rng.nextInt(i + 1)
+            val tmp = chars[i]; chars[i] = chars[j]; chars[j] = tmp
+        }
+        return chars.joinToString("")
+    }
+
+    fun hmacSha256(key: String, message: String): String {
+        require(key.isNotEmpty()) { "HMAC key cannot be empty" }
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        return mac.doFinal(message.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+    }
+
+    fun rot13(input: String): String = buildString(input.length) {
+        for (ch in input) {
+            append(
+                when (ch) {
+                    in 'a'..'z' -> 'a' + ((ch - 'a' + 13) % 26)
+                    in 'A'..'Z' -> 'A' + ((ch - 'A' + 13) % 26)
+                    else -> ch
+                }
+            )
+        }
+    }
+
     fun hash(algo: String, input: String): String {
         val jca = when (algo.uppercase()) {
             "MD5" -> "MD5"

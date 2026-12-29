@@ -47,6 +47,7 @@ import com.anishexperiments.anishos.protocol.RunLevel
 import com.anishexperiments.anishos.secops.CryptoToolkit
 import com.anishexperiments.anishos.secops.LocalPostureInput
 import com.anishexperiments.anishos.secops.NetProbeEngine
+import com.anishexperiments.anishos.secops.SecurityReference
 import com.anishexperiments.anishos.secops.VulnAuditEngine
 import com.google.android.gms.wearable.Wearable
 import java.io.File
@@ -74,7 +75,8 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
     private var editorPath = "/home/anish/Notes/checklist.md"
     private var netOut = "Enter an authorized host or IP and run probe."
     private var vulnOut = "Check local device posture or scan an authorized host."
-    private var cryptoOut = "Offline SHA-256, Base64, JWT, entropy & TOTP."
+    private var cryptoOut = "Offline SHA-256, Base64, JWT, entropy, TOTP & CSPRNG."
+    private var activePlaybook = "owasp"
     private var calcExpr = "0xFF * 4"
     private var calcOut = "DEC: 1020  ·  HEX: 0x3FC"
     private var activeScroll: ScrollView? = null
@@ -854,19 +856,48 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
 
     private fun renderCryptoLab() {
         val col = page("CryptoLab")
-        val inTxt = input(col, "Text, JWT or Base32")
-        btn(col, "SHA-256", primary = true) { cryptoOut = CryptoToolkit.hash("sha256", inTxt.text.toString()); render() }
-        btn(col, "Base64 Encode") { cryptoOut = CryptoToolkit.b64Encode(inTxt.text.toString()); render() }
-        btn(col, "JWT Inspect") { cryptoOut = CryptoToolkit.inspectJwt(inTxt.text.toString()); render() }
-        btn(col, "Entropy") { cryptoOut = CryptoToolkit.estimateEntropy(inTxt.text.toString()); render() }
+        val inTxt = input(col, "Text, JWT, Hex or Base32")
+        fun runOp(op: (String) -> String) {
+            cryptoOut = runCatching { op(inTxt.text.toString()) }.getOrElse { "Error: ${it.message}" }
+            render()
+        }
+        btn(col, "SHA-256", primary = true) { runOp { CryptoToolkit.hash("sha256", it) } }
+        btn(col, "Gen 20-char Password") {
+            val pw = CryptoToolkit.generatePassword(20, symbols = true)
+            cryptoOut = "$pw\n${CryptoToolkit.estimateEntropy(pw)}"
+            render()
+        }
+        btn(col, "TOTP 2FA") { runOp { val (c, r) = CryptoToolkit.generateTotp(it); "TOTP: $c (${r}s)" } }
+        btn(col, "Base64 Enc") { runOp { CryptoToolkit.b64Encode(it) } }
+        btn(col, "Base64 Dec") { runOp { CryptoToolkit.b64Decode(it) } }
+        btn(col, "ROT13") { runOp { CryptoToolkit.rot13(it) } }
+        btn(col, "Hex Enc") { runOp { CryptoToolkit.hexEncode(it) } }
+        btn(col, "JWT Inspect") { runOp { CryptoToolkit.inspectJwt(it) } }
+        btn(col, "Entropy") { runOp { CryptoToolkit.estimateEntropy(it) } }
         cardText(col, cryptoOut, mono = true)
     }
 
     private fun renderAuditLog() {
-        val col = page("Audit Log")
+        val col = page("Audit & Playbooks")
         val vr = engine.kernel.audit.verify()
         cardText(col, "${if (vr.valid) "Integrity OK" else "Tampered"} · ${vr.entries} entries\nHead: ${vr.headHash}\n\n${engine.kernel.audit.recent(6).joinToString("\n")}", mono = true)
         btn(col, "Verify Chain", primary = true) { toast(if (engine.kernel.audit.verify().valid) "Verified" else "Tampered!") }
+        gap(col, 4)
+        col.addView(tv("Offline Playbooks", 8.5f, accent, true))
+        gap(col, 3)
+        val pScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val pRow = hrow()
+        SecurityReference.TOPICS.forEach { t ->
+            val chip = tv(t.uppercase(), 7.4f, if (activePlaybook == t) accentText else fg, true).apply {
+                background = box(if (activePlaybook == t) accent else cardBg, if (activePlaybook == t) accent else borderCol, 10)
+                setPadding(dp(7), dp(4), dp(7), dp(4))
+                setOnClickListener { activePlaybook = t; render() }
+            }
+            pRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(4) })
+        }
+        pScroll.addView(pRow)
+        col.addView(pScroll, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
+        cardText(col, SecurityReference.lookup(activePlaybook), mono = true)
     }
 
     private fun renderPackages() {
@@ -904,9 +935,17 @@ class MainActivity : Activity(), WatchOsEngine.UiObserver {
 
     private fun renderSettings() {
         val col = page("Settings")
+        cardText(col, "ANISH_OS v${AnishProtocol.OS_VERSION}\nRunLevel: ${engine.kernel.runLevel.label}")
         val pinIn = input(col, "New PIN (4-8 digits)")
         btn(col, "Update PIN", primary = true) {
-            engine.kernel.changePin(pinIn.text.toString()).onSuccess { toast("PIN saved") }.onFailure { toast(it.message ?: "Error") }
+            engine.kernel.changePin(pinIn.text.toString().trim())
+                .onSuccess { engine.persistVfs(); toast("PIN saved") }
+                .onFailure { toast(it.message ?: "Error") }
+        }
+        listOf(RunLevel.NORMAL, RunLevel.FOCUS, RunLevel.STEALTH).forEach { rl ->
+            btn(col, "Mode: ${rl.label}", primary = engine.kernel.runLevel == rl) {
+                engine.kernel.setRunLevel(rl, "watch"); render()
+            }
         }
         btn(col, "Always-On Dim: ${if (engine.kernel.aodEnabled) "On" else "Off"}") {
             engine.kernel.setAod(!engine.kernel.aodEnabled, "watch"); render()
